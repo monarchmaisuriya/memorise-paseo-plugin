@@ -4,6 +4,7 @@ import { parseCandidates } from "./extractor";
 import { SearchIndex } from "./search-index";
 import { sliceTranscript } from "./transcript";
 import { formatExport, parseImport } from "./transfer";
+import { RECALL_CASES } from "./recall-evaluation";
 
 // Fixed synthetic cases: changing the corpus or labels requires a baseline version change.
 export function qualityBaseline(root: string) {
@@ -31,12 +32,24 @@ export function qualityBaseline(root: string) {
   let literal = 0;
   let paraphrase = 0;
   let excluded = 0;
+  let independentHits = 0;
+  let negativeMatches = 0;
+  let addedFalsePositives = 0;
   try {
     for (const item of queries) {
       const found = index.search("baseline", facts, new Set(facts.map((fact) => fact.id)), item.query, 5);
       if (found.includes(item.id)) item.kind === "literal" ? literal += 1 : paraphrase += 1;
     }
     excluded = index.search("baseline", facts, new Set(), "Docker", 5).length;
+    for (const [caseNumber, item] of RECALL_CASES.entries()) {
+      const document = make(facts[0].id, item.subject, item.body);
+      const allowed = new Set([document.id]);
+      const found = index.search(`independent-${caseNumber}`, [document], allowed, item.query, 5).length > 0;
+      const literal = index.search(`independent-${caseNumber}`, [document], allowed, item.query, 5, "literal").length > 0;
+      if (item.relevant && found) independentHits += 1;
+      if (!item.relevant && found) negativeMatches += 1;
+      if (!item.relevant && found && !literal) addedFalsePositives += 1;
+    }
   } finally {
     index.close();
   }
@@ -48,9 +61,12 @@ export function qualityBaseline(root: string) {
   const invalid = evidenceListSchema.safeParse([{ ...evidence[0], start: 7, end: 2 }]);
   const structured = parseCandidates({ facts: [{ type: "howto", subject: "Home", body: "Use the platform-aware helper.", paths: [] }] }, BUILTIN_TYPES);
   return {
-    version: 1,
+    version: 2,
     literalRecallAt5: { found: literal, total: 4 },
     paraphraseRecallAt5: { found: paraphrase, total: 2 },
+    independentPositives: { found: independentHits, total: 6 },
+    hardNegativeMatches: { found: negativeMatches, total: 4 },
+    addedFalsePositives,
     disallowedResults: excluded,
     projectionAnchors: { retained: Number(long.text.includes("Opening context.")) + Number(long.text.includes("Final correction.")), total: 2 },
     omissionsDisclosed: long.partial,

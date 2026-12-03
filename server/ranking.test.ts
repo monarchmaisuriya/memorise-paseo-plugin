@@ -146,6 +146,18 @@ function find(index: SearchIndex, facts: FactListItem[], query: string, limit: n
 }
 
 describe("full-text search", () => {
+  it("finds covered engineering paraphrases without displacing literal matches or returning excluded memories", () => {
+    const index = new SearchIndex(tempDir("paraphrase-"));
+    const docker = fact({ subject: "Integration tests need Docker", body: "Set DOCKER_HOST before running integration tests." });
+    const database = fact({ subject: "Database migration order", body: "Generate schema before applying migrations." });
+    const literal = fact({ subject: "container daemon unavailable", body: "Read this exact diagnostic first." });
+    expect(find(index, [docker, database, literal], "container daemon unavailable", 5)).toEqual([literal.id, docker.id]);
+    expect(find(index, [docker, database], "persistence upgrade sequence", 5)).toEqual([database.id]);
+    expect(index.search("ctx", [docker, database], new Set([database.id]), "container daemon unavailable", 5)).toEqual([]);
+    expect(find(index, [docker, database], "certificate rotation", 5)).toEqual([]);
+    index.close();
+  });
+
   it("ranks by relevance, weighting subjects, and is fast on 200 facts", async () => {
     const index = new SearchIndex(tempDir("index-"));
     const filler = Array.from({ length: 197 }, (_, i) => fact({ subject: `note ${i}`, body: `unrelated text number ${i}` }));
