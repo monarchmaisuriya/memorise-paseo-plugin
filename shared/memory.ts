@@ -96,6 +96,14 @@ export const citationSchema = z.object({
 }).refine((citation) => (citation.commit === undefined) !== (citation.hash === undefined), "A citation is pinned to a git commit or to a file's content hash, exactly one");
 export type Citation = z.infer<typeof citationSchema>;
 
+const evidenceBase = { repoKey: repoKeySchema, hash: z.string().regex(/^[0-9a-f]{64}$/), at: z.iso.datetime() };
+export const evidenceSchema = z.discriminatedUnion("kind", [
+  z.object({ ...evidenceBase, kind: z.literal("session"), agentId: z.string().min(1).max(200), epoch: z.string().min(1).max(200), start: z.number().int().min(0), end: z.number().int().min(0), partial: z.boolean() }).refine((value) => value.start <= value.end, "Session evidence starts after it ends"),
+  z.object({ ...evidenceBase, kind: z.literal("project"), path: z.string().min(1).max(300).refine((path) => !path.startsWith("/") && !path.includes("\\") && !/[:\u0000-\u001f\u007f]/.test(path) && !path.split("/").includes(".."), "Evidence paths use project-relative forward slashes without traversal or control characters") }),
+]);
+export const evidenceListSchema = z.array(evidenceSchema).max(40);
+export type Evidence = z.infer<typeof evidenceSchema>;
+
 export const MAX_PATH_GLOBS = 10;
 // A file glob relative to the repo root, such as src/api/**/*.ts. One level of {a,b} at most, so a
 // glob cannot expand into thousands of patterns.
@@ -138,6 +146,7 @@ export const factSchema = z.object({
   enabled: z.boolean().default(true),
   until: untilSchema.default(null),
   supersedes: factIdSchema.nullable(),
+  mergedFrom: z.array(factIdSchema).max(19).optional(),
   created: z.iso.datetime(),
   modified: z.iso.datetime(),
   lastUsed: z.iso.datetime(),
@@ -148,6 +157,7 @@ export const factSchema = z.object({
     commit: z.string().nullable(),
   }),
   citations: z.array(citationSchema).max(MAX_CITATIONS),
+  evidence: evidenceListSchema.optional(),
 });
 export type Fact = z.infer<typeof factSchema>;
 
@@ -368,6 +378,7 @@ export const proposalSchema = z.object({
   body: bodySchema,
   paths: z.array(pathGlobSchema).max(MAX_PATH_GLOBS).default([]),
   reason: z.string().trim().max(300).default(""),
+  evidence: evidenceListSchema.optional(),
   // "plugin": another Paseo plugin sent it through the interop inbox (INTEROP.md); `plugin` names it.
   source: z.object({
     from: z.enum(["capture", "tidy", "project", "plugin"]),

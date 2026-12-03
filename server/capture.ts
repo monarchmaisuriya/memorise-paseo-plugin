@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginHookAgent } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { allowedTypes, type FactListItem, type MemorySettings, PROPOSALS_CARD_KIND, type RunStatus, savedSuggestionSchema, type SavedSuggestion } from "../shared/memory";
+import { allowedTypes, type Evidence, type FactListItem, type MemorySettings, PROPOSALS_CARD_KIND, type RunStatus, savedSuggestionSchema, type SavedSuggestion } from "../shared/memory";
 import { checkCitations } from "./citations";
 import { buildCapturePrompt, buildProjectPrompt, buildTidyPrompt, captureOutputSchema, parseCandidates, parseProjectReply, parseTidyActions, projectOutputSchema, type ScanMode, TIDY_OUTPUT_SCHEMA } from "./extractor";
 import type { PaseoApi } from "./paseo-types";
@@ -309,13 +309,15 @@ export class Capture {
       throw new Error(`the worker's reply was not valid (${error instanceof Error ? error.message : String(error)}); nothing was suggested`);
     }
     const source = { from: "project" as const, agentId: null, provider, model: values.tidyModel || null };
+    const at = new Date().toISOString();
+    const evidence: Evidence[] = files.filter((file) => !file.instructions).map((file) => ({ kind: "project", repoKey, path: file.path, hash: createHash("sha256").update(file.text).digest("hex"), at }));
     const proposals: NewProposal[] = [
-      ...parsed.facts.map((fact): NewProposal => ({ repoKey, kind: "new", targets: [], type: fact.type, subject: fact.subject, body: fact.body, paths: fact.paths, reason: "", source })),
+      ...parsed.facts.map((fact): NewProposal => ({ repoKey, kind: "new", targets: [], type: fact.type, subject: fact.subject, body: fact.body, paths: fact.paths, reason: "", source, evidence })),
       ...parsed.actions.flatMap((action): NewProposal[] => {
         const target = byId.get(action.id);
         if (!target) return [];
-        if (action.action === "replace") return [{ repoKey, kind: "replace", targets: [action.id], type: target.type, subject: action.subject, body: action.body, paths: target.paths, reason: action.reason, source }];
-        return [{ repoKey, kind: "retire", targets: [action.id], type: target.type, subject: target.subject, body: target.body, paths: target.paths, reason: action.reason, source }];
+        if (action.action === "replace") return [{ repoKey, kind: "replace", targets: [action.id], type: target.type, subject: action.subject, body: action.body, paths: target.paths, reason: action.reason, source, evidence }];
+        return [{ repoKey, kind: "retire", targets: [action.id], type: target.type, subject: target.subject, body: target.body, paths: target.paths, reason: action.reason, source, evidence }];
       }),
     ];
     const { pending, autoSaved } = await this.addProposals(repoKey, proposals, facts);
@@ -395,6 +397,7 @@ export class Capture {
             subject: candidate.subject,
             body: candidate.body,
             paths: candidate.paths,
+            evidence: [{ kind: "session", repoKey, agentId: agent.id, epoch: fresh.epoch, start: fresh.entries[0]?.seqStart ?? 0, end: fresh.end, hash: createHash("sha256").update(slice.text).digest("hex"), partial: slice.partial || !fresh.continued, at: new Date().toISOString() }],
             reason: "",
             source: { from: "capture", agentId: agent.id, provider, model: model || null },
           }),

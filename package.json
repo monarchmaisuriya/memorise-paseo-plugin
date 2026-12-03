@@ -1,7 +1,7 @@
 {
   "name": "memorise",
   "private": true,
-  "version": "0.15.1",
+  "version": "0.16.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -16,7 +16,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.server.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "quality:baseline": "vitest run server/quality-baseline.test.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.12.0",

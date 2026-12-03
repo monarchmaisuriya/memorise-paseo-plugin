@@ -3,6 +3,8 @@ import {
   activationSchema,
   type Activation,
   bodySchema,
+  evidenceListSchema,
+  type Evidence,
   type FactListItem,
   MAX_PATH_GLOBS,
   MAX_SUBJECT_CHARS,
@@ -24,6 +26,7 @@ export interface ImportEntry {
   subject: string;
   body: string;
   paths: string[];
+  evidence?: Evidence[];
   pinned?: boolean;
   activation?: Activation;
   enabled?: boolean;
@@ -38,7 +41,7 @@ export interface ImportResult {
 // Markdown is for reading: one line per memory, line breaks folded. JSON keeps paths and controls.
 export function formatExport(facts: readonly FactListItem[], format: ExportFormat, repoKey: string | null): string {
   if (format === "json") {
-    const exported = facts.map(({ type, subject, body, paths, pinned, activation, enabled, until }) => ({ type, subject, body, paths, pinned, activation, enabled, until }));
+    const exported = facts.map(({ type, subject, body, paths, pinned, activation, enabled, until, evidence }) => ({ type, subject, body, paths, pinned, activation, enabled, until, ...(evidence ? { evidence } : {}) }));
     return JSON.stringify({ memorise: 1, repoKey, facts: exported }, null, 2);
   }
   const lines = facts.map((fact) => `- [${fact.type}] ${fact.subject}: ${fact.body.replace(/\s*\n\s*/g, " ")}`);
@@ -68,6 +71,7 @@ const jsonEntrySchema = z.object({
   activation: activationSchema.optional(),
   enabled: z.boolean().optional(),
   until: untilSchema.optional(),
+  evidence: evidenceListSchema.optional(),
 });
 
 // "- [type] subject: body" (a Memorise export), "[2026-03-02] - text" (assistant memory exports),
@@ -97,7 +101,7 @@ function check(entry: ImportEntry, types: readonly string[]): string | null {
   }
   if (entry.activation === "files" && entry.paths.length === 0) return "set to show only for matching files but has no paths";
   try {
-    assertNoSecret(entry.subject, entry.body);
+    assertNoSecret(entry.subject, entry.body, JSON.stringify(entry.evidence ?? []));
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
