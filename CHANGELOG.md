@@ -4,6 +4,15 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-03
+
+### Changed
+
+- Literal search results remain first, with additional matches from a bounded local engineering vocabulary. Covered paraphrases can find notes without shared wording. No embedding model, download, runtime dependency, or network request is added; this is not general semantic search.
+- Long session projection retains opening intent, recent outcomes and selected failures/corrections chronologically within the existing 40 KiB cap, including omission markers. Long individual messages retain both ends; Unicode and tool-path limits are counted in bytes.
+- Initial capture fetches opening and recent history rather than only the tail page, bounded to five requests and 1,000 retained entries (host response size can exceed its requested limit). Gaps and capped continuation are marked partial. Server-issued cursors prevent skipping interleaved tool events; lifecycle updates are reconciled by identity. Epoch changes never combine old/new histories; usage receipt counting is unchanged.
+- Baseline version 2 reports 2/2 original paraphrase hits and 2/2 opening/ending anchors, compared with 0/2 and 1/2 previously. Six independent positive queries match; four hard intent negatives already match literal search, with zero additional false positives from expansion in that set. Live model quality remains unmeasured.
+
 ## [0.16.0] - 2026-12-03
 
 ### Changed

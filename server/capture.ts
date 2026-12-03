@@ -13,7 +13,7 @@ import type { NewProposal, ProposalStore } from "./proposals";
 import { type Provider, supportedProvider } from "./providers";
 import type { RepoPrefs } from "./repo-prefs";
 import type { MemoryStore } from "./store";
-import { readTimelineSince } from "./timeline";
+import { readCaptureTimeline } from "./timeline";
 import { sliceTranscript } from "./transcript";
 import { usageOf, type UsageLog } from "./usage";
 import { isVisibleToAgents } from "./visibility";
@@ -348,9 +348,9 @@ export class Capture {
       // Captured memories belong to a repo; global memories come only from the user.
       if (!repoKey || !(await this.captureOn(values, repoKey))) return 0;
       const previous = (await this.readState()).agents[agent.id];
-      const fresh = await readTimelineSince(paseo, agent.id, previous);
+      const fresh = await readCaptureTimeline(paseo, agent.id, previous);
       const cursor = { epoch: fresh.epoch, seq: fresh.end };
-      const slice = sliceTranscript(fresh.entries.map((entry) => entry.item));
+      const slice = sliceTranscript(fresh.entries.map((entry) => entry.item), fresh.partial);
       // Too little new conversation yet: the cursor stays, so later turns add up until there is enough.
       if (slice.userMessages < values.captureMinUserMessages) {
         console.log(`[memorise] capture for agent ${agent.id} waits: ${slice.userMessages} new user message(s) since the last capture, needs ${values.captureMinUserMessages}`);
@@ -397,7 +397,7 @@ export class Capture {
             subject: candidate.subject,
             body: candidate.body,
             paths: candidate.paths,
-            evidence: [{ kind: "session", repoKey, agentId: agent.id, epoch: fresh.epoch, start: fresh.entries[0]?.seqStart ?? 0, end: fresh.end, hash: createHash("sha256").update(slice.text).digest("hex"), partial: slice.partial || !fresh.continued, at: new Date().toISOString() }],
+            evidence: [{ kind: "session", repoKey, agentId: agent.id, epoch: fresh.epoch, start: fresh.entries[0]?.seqStart ?? 0, end: fresh.end, hash: createHash("sha256").update(slice.text).digest("hex"), partial: slice.partial || fresh.partial, at: new Date().toISOString() }],
             reason: "",
             source: { from: "capture", agentId: agent.id, provider, model: model || null },
           }),

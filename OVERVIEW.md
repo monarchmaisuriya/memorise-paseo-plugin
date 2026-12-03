@@ -29,6 +29,7 @@ Workers are archived when they finish, and leftovers from an interrupted run are
 
 - By default each session is read by the provider that ran it, so no transcript is sent to another provider. You can choose one provider for all sessions instead.
 - The transcript sent is a summary: your messages, the agent's replies, commands with exit codes, and files touched. Secret-shaped text is replaced before it is sent. Reasoning and tool output are left out.
+- Long summaries retain opening context, recent outcomes and selected failures/corrections, in order, within 40 KiB. Omitted projected entries are marked; long individual messages retain both ends. Initial capture reads opening and recent pages within five timeline requests and 1,000 retained entries. The host can return larger pages to keep tool updates coherent; Memorise caps retained processing, not the response size. Very long sessions still omit history and are marked partial. No extra model call is added.
 - With no model set, the provider's default model is used, which for Claude is its largest model. A model can be set only together with one fixed provider, since a model id belongs to one provider.
 - Suggestions from a session wait until you have sent at least 3 new messages since that session's last run. Session suggestions, clean-ups, and project files together run at most 10 times a day; each run is one model call. A reply that is not valid is not retried for the same turns.
 - A clean-up reads only the project's saved memories, which agents already see in their prompts.
@@ -54,7 +55,7 @@ Workers are archived when they finish, and leftovers from an interrupted run are
 
 - Only agents created after the plugin is installed get memory. Running agents keep the prompt and tools they started with.
 - Memory text is sent to each agent's model provider as part of its prompt.
-- Search matches words, not meaning. If the search index cannot be opened, keyword search is off and search by files still works.
+- Search lists literal word matches first, then adds matches from a bounded local engineering vocabulary, such as database/persistence and build/compile. No model download or network request is needed. It is not general semantic search: unlisted meanings, negation and intent distinctions can still produce misses or irrelevant results. If the search index cannot be opened, keyword search is off and search by files still works.
 - Paseo does not replay events, so sessions that end while the plugin is stopped get no suggestions. A suggestion run that fails is retried at the next quiet spell, within the daily limit.
 - With OpenCode, the notes always reach the agent, but some models follow Code Mode's instruction to use only `execute` and skip the memory tools, which Paseo connects as ordinary tools. Asking the agent to list its tools, or using a model that calls ordinary tools, works around it.
 - Tested with Paseo 0.12.0 on macOS, with Claude, Codex, and OpenCode. Requires git on the daemon host (folders outside git work too).

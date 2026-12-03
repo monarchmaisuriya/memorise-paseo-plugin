@@ -87,9 +87,13 @@ function fakePaseo(items: AgentTimelineItem[], reply: string, openFolders: strin
             const limit = options.limit ?? 200;
             if (options.direction === "after" && options.cursor) {
               const after = all.filter((entry) => entry.seqEnd > (options.cursor?.seq ?? 0));
-              return { epoch: "e1", entries: after.slice(0, limit), hasNewer: after.length > limit, reset: false, staleCursor: false };
+              return { epoch: "e1", entries: after.slice(0, limit), endCursor: { epoch: "e1", seq: after.slice(0, limit).at(-1)?.seqEnd ?? options.cursor.seq }, hasOlder: false, hasNewer: after.length > limit, reset: false, staleCursor: false, window: { minSeq: 1, maxSeq: all.length } };
             }
-            return { epoch: "e1", entries: all.slice(-limit), hasNewer: false, reset: false, staleCursor: false };
+            if (options.direction === "before" && options.cursor) {
+              const before = all.filter((entry) => entry.seqEnd < (options.cursor?.seq ?? Infinity));
+              return { epoch: "e1", entries: before.slice(-limit), startCursor: { epoch: "e1", seq: before.slice(-limit)[0]?.seqStart ?? 0 }, endCursor: { epoch: "e1", seq: before.at(-1)?.seqEnd ?? 0 }, hasOlder: before.length > limit, hasNewer: true, reset: false, staleCursor: false, window: { minSeq: 1, maxSeq: all.length } };
+            }
+            return { epoch: "e1", entries: all.slice(-limit), startCursor: { epoch: "e1", seq: all.slice(-limit)[0]?.seqStart ?? 0 }, endCursor: { epoch: "e1", seq: all.length }, hasOlder: all.length > limit, hasNewer: false, reset: false, staleCursor: false, window: { minSeq: 1, maxSeq: all.length } };
           },
           append: async (row: unknown) => {
             appended.push(row);
@@ -150,6 +154,17 @@ describe("capture", () => {
   });
 
   const reply = JSON.stringify({ facts: [{ type: "gotcha", subject: "integration tests", body: "Integration tests need DOCKER_HOST set.", paths: ["scripts/**"] }] });
+
+  it("includes opening intent and final outcome on the first capture of a tool-heavy session", async () => {
+    const items = [...conversation(3), ...Array.from({ length: 1_200 }, (_, i) => ({ type: "tool_call", callId: `tool-${i}`, name: "Read", status: "completed", error: null, detail: { type: "read", filePath: `src/file-${i}.ts` } } as unknown as AgentTimelineItem)), { type: "assistant_message" as const, text: "Final result verified." }];
+    const fake = fakePaseo(items, reply);
+    capture.remember(fake.paseo);
+    expect(await capture.captureNow(agent)).toBe(1);
+    expect(fake.created[0].prompt).toContain("user: ask 0");
+    expect(fake.created[0].prompt).toContain("Final result verified.");
+    expect(fake.created[0].prompt).toContain("history may be omitted");
+    expect((await proposals.list(REPO))[0].evidence?.[0]).toMatchObject({ kind: "session", partial: true, start: 1, end: 1207 });
+  });
 
   it("scans a project and proposes new memories marked as from the project", async () => {
     await writeFile(join(cwd, "README.md"), "Run make dev to start the API.\n");

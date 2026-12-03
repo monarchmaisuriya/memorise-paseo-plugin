@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { FactListItem } from "../shared/memory";
+import { relatedMemories } from "./search-terms";
 
 // A full-text index (SQLite FTS5, ranked by BM25) over the facts. The Markdown files stay the source
 // of truth: the index is a cache, kept per context (a repo key, or "global" outside a repo) and
@@ -54,14 +55,17 @@ export class SearchIndex {
   }
 
   // Ids among `allowed` that match, best first. `indexed` is every fact of the context.
-  search(context: string, indexed: readonly FactListItem[], allowed: ReadonlySet<string>, query: string, limit: number): string[] {
+  search(context: string, indexed: readonly FactListItem[], allowed: ReadonlySet<string>, query: string, limit: number, mode: "literal" | "related" = "related"): string[] {
     this.sync(context, indexed);
     const expression = SearchIndex.matchExpression(query);
     if (!expression) return [];
     const rows = this.db
       .prepare("SELECT id FROM facts_by_context WHERE facts_by_context MATCH ? AND context = ? ORDER BY bm25(facts_by_context, 0.0, 0.0, 4.0, 1.0, 2.0)")
       .all(expression, context) as { id: string }[];
-    return rows.map((row) => row.id).filter((id) => allowed.has(id)).slice(0, limit);
+    const literal = rows.map((row) => row.id).filter((id) => allowed.has(id));
+    if (mode === "literal" || literal.length >= limit) return literal.slice(0, limit);
+    const extra = relatedMemories(indexed.filter((fact) => allowed.has(fact.id)), query);
+    return [...new Set([...literal, ...extra])].slice(0, limit);
   }
 
   close(): void {
