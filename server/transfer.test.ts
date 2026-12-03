@@ -30,6 +30,12 @@ function fact(overrides: Partial<FactListItem> = {}): FactListItem {
 }
 
 describe("export", () => {
+  it("retains input evidence through a JSON round trip", () => {
+    const evidence = [{ kind: "session", repoKey: "github.com/acme/api", agentId: "agent-a", epoch: "epoch-a", start: 1, end: 7, hash: "a".repeat(64), partial: true, at: "2026-12-03T06:00:00.000Z" }];
+    const text = formatExport([fact({ evidence } as Partial<FactListItem>)], "json", "github.com/acme/api");
+    expect(parseImport(text, BUILTIN_TYPES).entries[0]).toHaveProperty("evidence", evidence);
+  });
+
   it("writes one Markdown line per memory, with line breaks folded", () => {
     const text = formatExport([fact(), fact({ type: "gotcha", subject: "docker", body: "Tests need\nDOCKER_HOST." })], "markdown", "github.com/acme/api");
     expect(text.split("\n")).toEqual(["# Memorise export: github.com/acme/api", "", "- [howto] build: Run make build.", "- [gotcha] docker: Tests need DOCKER_HOST.", ""]);

@@ -38,8 +38,8 @@ export class ProposalStore {
     return join(this.dir, ...repoKeySchema.parse(repoKey).split("/"));
   }
 
-  private async rejected(): Promise<Set<string>> {
-    const text = await readFile(join(this.dir, "rejected.json"), "utf8").catch((error: unknown) => {
+  private async rejected(repoKey?: string): Promise<Set<string>> {
+    const text = await readFile(join(repoKey ? this.repoDir(repoKey) : this.dir, "rejected.json"), "utf8").catch((error: unknown) => {
       if (Reflect.get(Object(error), "code") === "ENOENT") return "[]";
       throw error;
     });
@@ -53,7 +53,7 @@ export class ProposalStore {
       throw error;
     });
     const proposals: Proposal[] = [];
-    for (const name of names.filter((entry) => entry.endsWith(".json"))) {
+    for (const name of names.filter((entry) => entry.endsWith(".json") && entry !== "rejected.json")) {
       try {
         proposals.push(proposalSchema.parse(JSON.parse(await readFile(join(dir, name), "utf8"))));
       } catch (error) {
@@ -85,7 +85,7 @@ export class ProposalStore {
   // Hashes of proposals that are not new in a repo: pending already, rejected before, or the same as
   // a current fact.
   private async known(repoKey: string, currentFacts: readonly FactListItem[]): Promise<Set<string>> {
-    const skip = await this.rejected();
+    const skip = new Set([...(await this.rejected()), ...(await this.rejected(repoKey))]);
     for (const pending of await this.list(repoKey)) skip.add(pending.hash);
     for (const fact of currentFacts) if (!fact.superseded && fact.status === "active") skip.add(proposalHash({ kind: "new", targets: [], subject: fact.subject, body: fact.body }));
     return skip;
@@ -110,7 +110,7 @@ export class ProposalStore {
         const hash = proposalHash(candidate);
         if (skip.has(hash)) continue;
         try {
-          assertNoSecret(candidate.subject, candidate.body);
+          assertNoSecret(candidate.subject, candidate.body, JSON.stringify(candidate.evidence ?? []));
           // The clock has millisecond steps and a pass adds its proposals faster than that.
           const created = Math.max(Date.now(), this.lastCreated + 1);
           const proposal = proposalSchema.parse({ ...candidate, id: newFactId(), created: new Date(created).toISOString(), hash });
@@ -132,6 +132,12 @@ export class ProposalStore {
   // that cannot be moved is reported and left; the others still move. Returns how many moved.
   mergeRepo(from: string, into: string, currentFacts: readonly FactListItem[]): Promise<number> {
     return this.serialize(async () => {
+      const rejected = new Set([...(await this.rejected(from)), ...(await this.rejected(into))]);
+      await mkdir(this.repoDir(into), { recursive: true, mode: 0o700 });
+      const rejectionPath = join(this.repoDir(into), "rejected.json");
+      const rejectionTemp = `${rejectionPath}.${randomBytes(4).toString("hex")}.tmp`;
+      await writeFile(rejectionTemp, JSON.stringify([...rejected]), { mode: 0o600 });
+      await rename(rejectionTemp, rejectionPath);
       const skip = await this.known(into, currentFacts);
       const dir = this.repoDir(from);
       let moved = 0;
@@ -157,10 +163,11 @@ export class ProposalStore {
     return this.serialize(async () => {
       const proposal = (await this.list(repoKey)).find((candidate) => candidate.id === id);
       if (!proposal) throw new Error(`No suggestion with id ${id} in this project`);
-      const rejected = await this.rejected();
+      if (proposal.repoKey !== repoKey) throw new Error(`Suggestion ${id} belongs to ${proposal.repoKey}, not ${repoKey}`);
+      const rejected = await this.rejected(repoKey);
       rejected.add(proposal.hash);
-      await mkdir(this.dir, { recursive: true, mode: 0o700 });
-      const path = join(this.dir, "rejected.json");
+      await mkdir(this.repoDir(repoKey), { recursive: true, mode: 0o700 });
+      const path = join(this.repoDir(repoKey), "rejected.json");
       const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
       await writeFile(temp, JSON.stringify([...rejected]), { mode: 0o600 });
       await rename(temp, path);
@@ -173,31 +180,17 @@ export class ProposalStore {
   // by "auto": approved without review because the repo has auto-approve on.
   approve(id: string, repoKey: string, store: MemoryStore, edits: { subject?: string; body?: string; paths?: string[] }, by: "captured" | "auto" = "captured"): Promise<void> {
     return this.serialize(async () => {
+      if (await store.reviewed(id, repoKey)) {
+        await rm(join(this.repoDir(repoKey), `${id}.json`), { force: true });
+        return;
+      }
       const proposal = (await this.list(repoKey)).find((candidate) => candidate.id === id);
       if (!proposal) throw new Error(`No suggestion with id ${id} in this project`);
       const subject = edits.subject ?? proposal.subject;
       const body = edits.body ?? proposal.body;
       const paths = edits.paths ?? proposal.paths;
       assertNoSecret(subject, body);
-      const source = { by, provider: proposal.source.provider, branch: null, commit: null };
-      switch (proposal.kind) {
-        case "new":
-          await store.create({ scope: "repo", repoKey, type: proposal.type, subject, body, paths, supersedes: null, source, citations: [] });
-          break;
-        case "replace":
-          await store.supersede(proposal.targets[0], repoKey, { subject, body, paths, source });
-          break;
-        case "merge": {
-          // The first fact carries the merged wording forward; the others are retired.
-          const [keep, ...rest] = proposal.targets;
-          await store.supersede(keep, repoKey, { subject, body, paths, source });
-          for (const other of rest) await store.retire(other, repoKey);
-          break;
-        }
-        case "retire":
-          await store.retire(proposal.targets[0], repoKey);
-          break;
-      }
+      await store.approve(proposal, { subject, body, paths }, by, repoKey);
       await rm(join(this.repoDir(repoKey), `${id}.json`));
     });
   }

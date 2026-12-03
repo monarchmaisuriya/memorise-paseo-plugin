@@ -10,6 +10,7 @@ import { decideEach } from "./proposals-view";
 import { moveFocus, reviewAction } from "./review-keys";
 import { keyboardAvailable, onKey, scrollIntoView } from "./web";
 import { count, errorText, kindLabel, pluginName, projectName, providerName, relativeDate } from "./copy";
+import { evidenceLines } from "./evidence";
 
 type ListedProposal = z.infer<typeof listProposalsRpc.output>["proposals"][number];
 
@@ -72,6 +73,7 @@ function ProposalCard({ proposal, where, styles, onDone, focused, register }: { 
       </View>
       <Text style={styles.muted}>{sourceText(proposal)}</Text>
       {proposal.reason ? <Text style={styles.muted}>Why: {proposal.reason}</Text> : null}
+      {evidenceLines(proposal.evidence).map((line) => <Text key={line} selectable style={styles.muted}>{line}</Text>)}
       {proposal.targetFacts.map((target) => (
         <Text key={target.id} style={styles.muted}>
           {TARGET_VERB[proposal.kind]} “{target.subject}”: {target.body}

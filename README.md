@@ -17,6 +17,7 @@ The plugin's id in Paseo is `memorise`.
 - **Flags stale facts.** A memory can cite files. When a cited file has changed since the memory was written, the list marks it "needs check".
 - **Refuses secrets.** Writes that look like private keys, cloud or GitHub tokens, or `password=` assignments are refused.
 - **Optionally suggests and cleans up.** Background agents can suggest memories from finished sessions and from a project's files, and suggest clean-ups (merging, rewriting, archiving). Nothing reaches an agent until you approve it.
+- **Keeps input references.** New suggestions record the session range and a fingerprint of the supplied summary, or fingerprints of the project-file text supplied to the worker. Approval, edits, merges, history, and JSON export keep them. These identify inputs, not proof that a lesson is correct; they do not store transcript text. Find them in suggestions and under **More** on a memory.
 
 ## Requirements
 
@@ -182,6 +183,12 @@ Everything is stored as files on the daemon host, under `plugin-data/memorise/` 
 
 The Markdown files are the source of truth. Updating a memory writes a new file that names the old one, so the history is kept and a crash cannot leave two current versions.
 
+From 0.16.0, approving a suggestion publishes one Markdown result and a small review receipt together under the project's `.reviews/<suggestion id>/` directory. A merge result names all the versions it replaces. Repeating approval after interruption does not create another result, even if the saved memory was later deleted. Later control changes use the ordinary memory file; deletion removes both copies and the predecessor history, but keeps the receipt's identifiers. Project-key consolidation similarly publishes its incoming snapshot and transferred identifiers together, so repeating cleanup cannot recreate a memory deleted at the destination. Hidden unfinished staging folders are not read. This protects against process interruption, not disk loss or power-loss durability.
+
+**Downgrades:** once a suggestion has been approved with 0.16.0, do not run an older plugin against the same data. Older writers do not understand the review directories or merge links. Keep a backup before upgrading. Recovery after new writes needs a compatible forward fix, or a stopped writer and a pre-upgrade backup restore while retaining the newer data separately. Do not run two plugin writers against one data folder.
+
+New rejections apply only to their project. Rejection hashes saved before 0.16.0 remain global because they do not record their original project. Input references keep their original source-project identity when a project key changes or a JSON export is imported into another project. Making a memory global or importing globally removes these project references. Sources can later disappear; the reference does not grant access to them. Markdown export is text-only and does not preserve references.
+
 A repository without an origin is grouped by its git folder, which its worktrees share. A clone whose origin uses an SSH host alias (such as `work-github:owner/repo`) is grouped under that alias.
 
 A folder outside git is a project of its own, under a key such as `folder/notes-3f9a1c2b7d4e` that it gets the first time Memorise sees it. It has everything a repository has: memories, agent tools, the manager and panel, capture, tidy, project scans, auto-approve, switches, and import and export.
@@ -235,9 +242,12 @@ Paseo plugins cannot call each other, so Memorise publishes a heartbeat and each
 npm install
 npm test
 npm run typecheck
+npm run quality:baseline
 ```
 
 `npm test` runs the Vitest suite; the tests create their temporary folders through `server/test-temp-dir.ts`, which removes them after each test. `npm run typecheck` checks the app side and the daemon side separately.
+
+`npm run quality:baseline` runs a fixed offline synthetic corpus and reports recall in the top five results, long-input retention, omission disclosure, reference round trips, and validation. Baseline version 1 finds 4 of 4 literal queries and 0 of 2 paraphrase queries; tail-only projection retains 1 of 2 opening/ending anchors and marks incomplete input. These are deliberately visible limitations, not live model extraction accuracy or measured user usefulness. It reads no saved sessions and makes no model or network calls.
 
 After changing the code, reload the plugin so the daemon picks it up:
 

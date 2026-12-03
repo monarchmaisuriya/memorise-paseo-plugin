@@ -60,6 +60,7 @@ function describeFact(fact: Fact | FactListItem): string {
     fact.body,
     `saved by ${fact.source.by}${fact.source.provider ? ` (${fact.source.provider})` : ""} on ${fact.created.slice(0, 10)}${fact.source.branch ? `, branch ${fact.source.branch}` : ""}`,
     ...(cites ? [`cites: ${cites}`] : []),
+    ...(fact.evidence?.length ? [`input references (not proof): ${JSON.stringify(fact.evidence)}`] : []),
     ...(fact.status === "retired" ? ["status: retired"] : []),
     ...("superseded" in fact && fact.superseded ? ["status: replaced by a newer version"] : []),
   ].join("\n");

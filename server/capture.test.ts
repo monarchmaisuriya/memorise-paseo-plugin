@@ -16,10 +16,16 @@ import { sliceTranscript } from "./transcript";
 import { UsageLog } from "./usage";
 import { extractJson, isWorkerRequest, runWorker, WORKER_ENV, WORKER_ROLE, WORKER_WORKSPACE_TITLE, workersDir } from "./workers";
 
-const cleanup = vi.hoisted(() => ({ failProposalRemoval: false }));
+const cleanup = vi.hoisted(() => ({ failProposalRemoval: false, failReviewWrite: false }));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
-  return { ...fs, rm: async (...args: Parameters<typeof fs.rm>) => {
+  return { ...fs, writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+    if (cleanup.failReviewWrite && String(args[0]).includes("/.reviews/") && String(args[0]).endsWith(".md")) {
+      cleanup.failReviewWrite = false;
+      throw new Error("disk full");
+    }
+    return fs.writeFile(...args);
+  }, rm: async (...args: Parameters<typeof fs.rm>) => {
     if (cleanup.failProposalRemoval && String(args[0]).includes("/proposals/") && String(args[0]).endsWith(".json")) throw new Error("proposal cleanup failed");
     return fs.rm(...args);
   } };
@@ -138,6 +144,7 @@ describe("capture", () => {
   });
   afterEach(() => {
     cleanup.failProposalRemoval = false;
+    cleanup.failReviewWrite = false;
     capture.stop();
     vi.useRealTimers();
   });
@@ -152,6 +159,7 @@ describe("capture", () => {
     expect(capture.lastRun(REPO)).toMatchObject({ kind: "scan", state: "done", message: "1 suggested" });
     const [proposal] = await proposals.list(REPO);
     expect(proposal).toMatchObject({ kind: "new", subject: "dev server", source: { from: "project", provider: "claude" } });
+    expect(proposal.evidence).toEqual([expect.objectContaining({ kind: "project", repoKey: REPO, path: "README.md", hash: expect.stringMatching(/^[0-9a-f]{64}$/) })]);
     expect(fake.created[0].prompt).toContain("<<<File README.md");
     expect(fake.created[0].config.provider).toBe("claude/claude-default");
   });
@@ -412,15 +420,13 @@ describe("capture", () => {
 
   it("keeps a failed save pending while showing the successful memory from the same run", async () => {
     await repoPrefs.set(REPO, { autoApprove: true });
-    const create = store.create.bind(store);
-    const failure = vi.spyOn(store, "create").mockRejectedValueOnce(new Error("disk full")).mockImplementation(create);
+    cleanup.failReviewWrite = true;
     const fake = fakePaseo(conversation(5), JSON.stringify({ facts: [
       { type: "gotcha", subject: "fails", body: "Could not save.", paths: [] },
       { type: "howto", subject: "works", body: "Saved successfully.", paths: [] },
     ] }));
     capture.remember(fake.paseo);
     expect(await capture.captureNow(agent)).toBe(1);
-    failure.mockRestore();
     const [waiting] = await proposals.list(REPO);
     expect(waiting.subject).toBe("fails");
     expect(fake.appended[0]).toMatchObject({ data: { count: 1, autoSaved: 1, ids: [waiting.id], saved: [{ subject: "works", body: "Saved successfully." }] } });
@@ -643,6 +649,7 @@ describe("capture", () => {
     expect(fake.archived).toEqual(["worker-1"]);
     const pending = await proposals.list(REPO);
     expect(pending).toMatchObject([{ kind: "new", subject: "integration tests", paths: ["scripts/**"], source: { from: "capture", agentId: "agent-1", provider: "codex" } }]);
+    expect(pending[0].evidence).toEqual([expect.objectContaining({ kind: "session", repoKey: REPO, agentId: "agent-1", epoch: "e1", start: 1, partial: true, hash: expect.stringMatching(/^[0-9a-f]{64}$/) })]);
     expect(await store.list(REPO)).toEqual([]);
     expect(fake.appended[0]).toMatchObject({ type: "plugin", kind: "memorise-proposals", data: { count: 1, ids: pending.map((proposal) => proposal.id) } });
   });
@@ -810,7 +817,7 @@ describe("proposals", () => {
     const proposals = new ProposalStore(root);
     const source = { from: "tidy" as const, agentId: null, provider: "claude", model: null };
     const [replace] = await proposals.add([{ repoKey: REPO, kind: "replace", targets: ["01JB8Z6X3T5Q9V2M4N7P8R1S0W"], type: "howto", subject: "x", body: "y", paths: [], reason: "", source }], []);
-    await expect(proposals.approve(replace.id, REPO, store, {})).rejects.toThrow(/No memory with id/);
+    await expect(proposals.approve(replace.id, REPO, store, {})).rejects.toThrow(/not a current active memory/);
     expect(await proposals.list(REPO)).toHaveLength(1);
     const [fresh] = await proposals.add([{ repoKey: REPO, kind: "new", targets: [], type: "howto", subject: "build", body: "Run make.", paths: [], reason: "", source }], []);
     await proposals.approve(fresh.id, REPO, store, { body: "Run make build." });
@@ -920,6 +927,11 @@ describe("hardening", () => {
 });
 
 describe("worker inputs and outputs", () => {
+  it("marks clipped tool details as partial input", () => {
+    const slice = sliceTranscript([{ type: "tool_call", callId: "long-command", name: "Bash", status: "completed", error: null, detail: { type: "shell", command: "x".repeat(600), exitCode: 0 } } as unknown as AgentTimelineItem]);
+    expect(slice.partial).toBe(true);
+    expect(slice.text).toContain("[…]");
+  });
   it("keeps the newest turns, files touched, commands and exit codes; drops reasoning", () => {
     const items: AgentTimelineItem[] = [
       { type: "reasoning", text: "secret thoughts" },

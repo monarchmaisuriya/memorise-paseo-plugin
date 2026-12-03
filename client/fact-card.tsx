@@ -9,6 +9,7 @@ import { isEnded, type ListedFact } from "./manager-view";
 import { memoryChanged } from "./memory-events";
 import { announce } from "./notices";
 import { Badge, Button, Chip, type Styles } from "./panel-ui";
+import { evidenceLines } from "./evidence";
 
 export type { ListedFact } from "./manager-view";
 
@@ -30,6 +31,7 @@ function History({ fact, where, styles }: { fact: ListedFact; where: Where; styl
           <Text style={styles.body}>
             {version.subject}: {version.body}
           </Text>
+          {evidenceLines(version.evidence).map((line) => <Text key={line} selectable style={styles.muted}>{line}</Text>)}
           {current && index > 0 && (
             <View style={styles.row}>
               <Button label="Use this version" styles={styles} onPress={() => action.mutate(version.id)} />
@@ -160,6 +162,7 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
           {deleteButton}
         </View>
       )}
+      {more && evidenceLines(fact.evidence).map((line) => <Text key={line} selectable style={styles.muted}>{line}</Text>)}
       {showHistory && <History fact={fact} where={where} styles={styles} />}
     </View>
   );

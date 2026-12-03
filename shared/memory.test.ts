@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { allowedTypes, BUILTIN_TYPES, MAX_CUSTOM_TYPES, memorySettings, memoryTypeSchema, typeProblem, proposalsCardSchema } from "./memory";
+import { allowedTypes, BUILTIN_TYPES, evidenceListSchema, MAX_CUSTOM_TYPES, memorySettings, memoryTypeSchema, typeProblem, proposalsCardSchema } from "./memory";
+
+describe("input evidence validation", () => {
+  it.each(["C:\\private\\notes.md", "..\\outside.md", "../outside.md", "/private/notes.md", "bad\u0000path"])("rejects nonportable project path %j", (path) => {
+    expect(evidenceListSchema.safeParse([{ kind: "project", repoKey: "github.com/acme/api", path, hash: "a".repeat(64), at: "2026-12-03T06:00:00.000Z" }]).success).toBe(false);
+  });
+});
 
 // The migration Paseo calls, so a test fails if it is ever left out of the definition.
 const migrate = (values: unknown, fromVersion: number) => {

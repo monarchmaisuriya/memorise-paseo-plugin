@@ -466,7 +466,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       }
       seen.add(key);
       added.push({ type: entry.type, subject: entry.subject });
-      if (!dryRun) await store.create({ ...entry, scope, repoKey: scope === "repo" ? repoKey : null, supersedes: null, source: BY_USER, citations: [] });
+      if (!dryRun) await store.create({ ...entry, evidence: scope === "global" ? undefined : entry.evidence, scope, repoKey: scope === "repo" ? repoKey : null, supersedes: null, source: BY_USER, citations: [] });
     }
     return { added, skipped };
   });

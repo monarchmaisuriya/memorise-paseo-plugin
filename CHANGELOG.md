@@ -4,6 +4,19 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-03
+
+### Changed
+
+- Suggestion approval publishes one committed Markdown result and receipt. Repeated approvals after interruption do not create duplicates; merges replace all their targets together. Deleting a reviewed memory removes its stored copies and predecessor history without forgetting that the review completed.
+- New rejection hashes are project-local. Older unscoped rejection hashes keep their existing behavior.
+- New session and project-file suggestions retain bounded input references through approval, edits, merges, history, tool reads, and JSON transfer. References describe the input, not proof of the wording. Global moves/imports strip them. Suggestions and memory details show references or explain their absence.
+- Adds an offline synthetic quality baseline with explicit lexical-search and long-input limitations. No additional provider calls or dependencies.
+
+### Compatibility
+
+- Existing Markdown memories remain readable. After 0.16.0 approves a suggestion, older plugin writers must not use that data folder. Back up before upgrade; do not downgrade over the new review directories and merge links. One plugin process must own writes.
+
 ## [0.15.1] - 2026-11-23
 
 ### Documentation
