@@ -144,7 +144,7 @@ describe("capture", () => {
     keys = new ProjectKeys(root);
     capture = new Capture({ root, store, proposals, usage: new UsageLog(root), repoPrefs, keys, settings: async () => values });
     cwd = await repo();
-    agent = { id: "agent-1", workspaceId: "ws-a", parentAgentId: null, provider: "codex", cwd, title: null };
+    agent = { id: "agent-1", workspaceId: "ws-a", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata: {} };
   });
   afterEach(() => {
     cleanup.failProposalRemoval = false;

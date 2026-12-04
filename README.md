@@ -1,5 +1,7 @@
 <img src="assets/icon.png" alt="Memorise logo" width="96">
 
+Version 0.17.1 checks its development contracts against Paseo SDK 0.19.1 and derives timeline item types from the timeline API. Stored memories, runtime requirements and access behavior are unchanged.
+
 # memorise
 
 Memorise for [Paseo](https://paseo.sh): one shared memory for Claude, Codex, and OpenCode agents.
