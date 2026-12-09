@@ -163,7 +163,7 @@ export class Interop {
   }
 
   // Each step is logged on its own, so a failing export never stops the heartbeat or the inbox.
-  start(): () => void {
+  start(): () => Promise<void> {
     const tick = async () => {
       for (const [name, step] of [
         ["status", () => this.writeStatus()],
@@ -173,9 +173,16 @@ export class Interop {
         await step().catch((error: unknown) => console.error(`[memorise] interop ${name} failed: ${String(error)}`));
       }
     };
-    void tick();
-    const timer = setInterval(() => void tick(), HEARTBEAT_MS);
+    let stopped = false;
+    let pending = tick();
+    const timer = setInterval(() => {
+      pending = pending.then(() => stopped ? undefined : tick());
+    }, HEARTBEAT_MS);
     timer.unref?.();
-    return () => clearInterval(timer);
+    return async () => {
+      stopped = true;
+      clearInterval(timer);
+      await pending;
+    };
   }
 }

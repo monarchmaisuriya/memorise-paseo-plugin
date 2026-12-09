@@ -10,6 +10,7 @@ import { onMemoryChanged } from "./memory-events";
 import { Button, Chip, NoticeBar, useStyles } from "./panel-ui";
 import { PreviewCard, RepoPrefsCard } from "./repo-tools";
 import { errorText, projectDetail, projectName } from "./copy";
+import { feedbackSummary } from "./feedback-view";
 
 type Filter = "all" | Scope;
 
@@ -67,6 +68,7 @@ export function MemoryPanel({ theme, layout, workspaceId, openManager }: PluginW
             <Chip label="Include archived and older versions" on={showHistory} onPress={() => setShowHistory((value) => !value)} styles={styles} />
           </View>
           {shown.length === 0 && <Text style={styles.muted}>No memories yet. Agents save what they learn here; you can also add one with New memory or /remember.</Text>}
+          <Text style={styles.muted}>{feedbackSummary(shown, query.data.feedbackError)}</Text>
           {shown.map((fact) => (
             <FactCard key={fact.id} fact={fact} where={where} hasRepo={repoKey !== null} styles={styles} />
           ))}

@@ -4,6 +4,12 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-09
+
+- Add explicit Useful, Not useful and Clear feedback to memory cards, with current votes and clearly labelled feedback counts in project panels and the manager.
+- Keep up to 5,000 private metadata-only votes keyed by immutable fact identity and resolved scope. Global feedback is shared across project views; replaced, moved or removed facts do not inherit or expose stale votes.
+- Feedback does not change memory text, ranking, the quality benchmark or model prompts, and makes no provider call.
+
 ## [0.17.3] - 2026-12-09
 
 - Require Paseo 0.20.2 or later on the daemon and app, and pin the development SDK to 0.20.2. Stored memories and access behavior are unchanged.

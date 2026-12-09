@@ -40,7 +40,7 @@ Paseo clones the repository and runs the manifest's `build` command, `npm ci --o
 To install a specific release instead of the latest commit, name its tag:
 
 ```bash
-paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.17.3
+paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.18.0
 ```
 
 Move an existing install to another release with `paseo plugin update memorise --ref <tag>`. Releases and their changes are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -74,6 +74,7 @@ Only agents created after the install get memory. Agents already running keep th
   - **Needs attention:** across Global and every project, the memories agents can't see (off, expired, or hidden after going unused) and those not used 14 days after they were saved.
   - **Settings:** the same settings as Settings > Plugins > Memorise, without leaving Memorise.
 - **Work inside a workspace:** the Memorise workspace panel lists the project's memories and the global ones, with the same card and editor, and "Open in manager".
+- **Rate a memory's usefulness:** current memory cards offer **Useful**, **Not useful**, and **Clear**, with your current vote. The manager and panel summarize votes for the displayed list, excluding archived and older versions. The percentage is the share marked useful among rated memories, not factual accuracy or a benchmark score. Feedback never changes ranking or calls a model. A vote belongs to one immutable memory version: edits, replacements, and moves create new IDs without inherited votes. Global votes are shared across project views; project votes belong to the canonical project key.
 - **See what agents see:** the panel's **What agents see** tab shows exactly what a new agent started in that workspace would see, why each memory is listed (pinned, about files this workspace changed, global, or this project), and how much prompt space (lines and KB) it uses.
 - **Review suggestions:** approve or reject them in the Suggestions tab of the panel or Memorise, where you can also edit them first. On desktop and in the browser, keys work there too: **j** and **k** (or the arrow keys) move between suggestions, **a** approves, and **r** rejects; keys typed into a field are left alone. In the cross-project Suggestions view, keys act on the open card while just one is open. With "Show Memorise in agent chats" on, the agent's chat also gets a "memories suggested" card to approve or reject them from.
 - **See memory use in chats:** with "Show Memorise in agent chats" on (Settings, off by default), each agent's chat gets one quiet line, such as "Memorise · 12 memories in this agent's prompt · opened 2, searched 1", that updates as the agent uses the memory tools. The model never sees it.
@@ -180,10 +181,13 @@ Everything is stored as files on the daemon host, under `plugin-data/memorise/` 
 | `repo-prefs.json` | Per-repository switches (memory on/off, include global, capture) |
 | `audit.jsonl` | Every tool call: time, repository, provider, tool, memory id (never the text) |
 | `usage.jsonl` | How often each memory was shown, read, and found (ids only) |
+| `feedback.json` | Versioned local user votes: fact ID, project/global scope, project key, vote and timestamp only; at most 5,000 newest votes, written atomically with private file permissions |
 | `index.sqlite` | Full-text search index; a cache rebuilt from the Markdown files |
 | `secret` | Key that signs the per-agent tool tokens |
 
 The Markdown files are the source of truth. Updating a memory writes a new file that names the old one, so the history is kept and a crash cannot leave two current versions.
+
+Feedback is an additive side file; old memories need no migration. Clearing removes that scoped vote. Missing feedback means not rated. Invalid JSON or an unsupported feedback version makes feedback unavailable, with votes shown as unknown and voting disabled; other memory controls remain usable. Restore a valid backup or move the file aside to recover; it is never silently reset. Rolling back this feature leaves memory files unchanged and the unused feedback file may be kept. Feedback updates are serialized within the plugin process, not across multiple writers. Shutdown closes admission and drains accepted feedback operations and interop work before completing. Membership validation is a snapshot of the memory store: deletion can race with a vote write and leave an inert entry, but feedback never writes facts, and reads exclude entries for missing, archived or replaced facts. These stale entries remain subject to the same 5,000-entry bound. Feedback is local and is not sent to models or external services.
 
 From 0.16.0, approving a suggestion publishes one Markdown result and a small review receipt together under the project's `.reviews/<suggestion id>/` directory. A merge result names all the versions it replaces. Repeating approval after interruption does not create another result, even if the saved memory was later deleted. Later control changes use the ordinary memory file; deletion removes both copies and the predecessor history, but keeps the receipt's identifiers. Project-key consolidation similarly publishes its incoming snapshot and transferred identifiers together, so repeating cleanup cannot recreate a memory deleted at the destination. Hidden unfinished staging folders are not read. This protects against process interruption, not disk loss or power-loss durability.
 

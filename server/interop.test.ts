@@ -56,6 +56,12 @@ describe("Interop", () => {
     expect(JSON.parse(await readFile(join(v1(), "status.json"), "utf8"))).toEqual({ version: 1, plugin: "memorise", writtenAt: NOW.toISOString() });
   });
 
+  it("awaits accepted startup work before shutdown completes", async () => {
+    const fact = await store.create(repoFact("Pending export."));
+    await interop.start()();
+    expect(JSON.parse(await readFile(join(v1(), "export", "github.com", "acme", "api.json"), "utf8")).memories[0].id).toBe(fact.id);
+  });
+
   it("exports each project's memories without their text, and leaves global memories out", async () => {
     const fact = await store.create(repoFact("parseItemRef accepts bare Jira keys.", { paths: ["shared/**"] }));
     await store.create(repoFact("Prefer short answers.", { scope: "global", repoKey: null, type: "preference" }));
