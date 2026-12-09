@@ -4,6 +4,10 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-09
+
+- Require Paseo 0.20.2 or later on the daemon and app, and pin the development SDK to 0.20.2. Stored memories and access behavior are unchanged.
+
 ## [0.17.2] - 2026-12-09
 
 ### Fixed
