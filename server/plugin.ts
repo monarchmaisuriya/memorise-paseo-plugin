@@ -36,6 +36,7 @@ import {
   scanProjectRpc,
   searchMemoriesRpc,
   setRepoPrefsRpc,
+  setMemoryFeedbackRpc,
   tidyMemoryRpc,
   typeProblem,
   updateMemoryRpc,
@@ -63,6 +64,7 @@ import { PathMatcher, recentFiles, workFiles } from "./work-files";
 import { markProjectRoots, openRepoCheckouts } from "./workspaces";
 import { isWorkerRequest } from "./workers";
 import { Interop } from "./interop";
+import { MemoryFeedback } from "./feedback";
 
 const CITATION_BUDGET_MS = 1_000;
 const PATH_MATCH_BUDGET_MS = 500;
@@ -76,12 +78,13 @@ interface Runtime {
   tokens: TokenAuthority;
   search: SearchIndex | null;
   usage: UsageLog;
+  feedback: MemoryFeedback;
   proposals: ProposalStore;
   repoPrefs: RepoPrefs;
   keys: ProjectKeys;
   receipts: Receipts;
   capture: Capture;
-  stopInterop: () => void;
+  stopInterop: () => Promise<void>;
   port: number;
   mcpProblem: string | null;
   http: Server | null;
@@ -142,6 +145,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       console.error(`[memorise] the search index could not be opened (${searchProblem}); keyword search is off`);
     }
     const usage = new UsageLog(root);
+    const feedback = new MemoryFeedback(root, store);
     const proposals = new ProposalStore(root);
     const repoPrefs = new RepoPrefs(root);
     // A folder with memories or proposals of its own stays its own project under a later project root.
@@ -164,7 +168,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       types: currentTypes,
     });
     const receipts = new Receipts(root);
-    const base = { root, store, tokens, search, usage, proposals, repoPrefs, keys, receipts, capture, stopInterop, port: mcpPort };
+    const base = { root, store, tokens, search, usage, feedback, proposals, repoPrefs, keys, receipts, capture, stopInterop, port: mcpPort };
     try {
       const http = await mcp.listen(mcpPort);
       console.log(`[memorise] store ${root}; MCP on 127.0.0.1:${mcpPort}`);
@@ -369,10 +373,17 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   const repoKeyOf = async (where: Where): Promise<string | null> => ("directory" in where ? (await runtime).keys.keyOf(where.directory) : (await runtime).keys.canonical(where.repoKey));
 
   server.handle(listMemoriesRpc, async ({ where }) => {
-    const [{ store, usage }, repoKey, values] = await Promise.all([runtime, repoKeyOf(where), currentSettings()]);
+    const [{ store, usage, feedback }, repoKey, values] = await Promise.all([runtime, repoKeyOf(where), currentSettings()]);
     const counts = await usage.counts();
-    const facts = orderForAgents(await store.list(repoKey)).map((fact) => ({ ...fact, visibleToAgents: isVisibleToAgents(fact, values.expiryDays), usage: usageOf(counts, fact.id) }));
-    return { repoKey, facts };
+    const listed = await store.list(repoKey);
+    const votes = await feedback.forFacts(listed).then((value) => ({ value, error: undefined }), (error: unknown) => ({ value: null, error: error instanceof Error ? error.message : String(error) }));
+    const facts = orderForAgents(listed).map((fact) => ({ ...fact, visibleToAgents: isVisibleToAgents(fact, values.expiryDays), usage: usageOf(counts, fact.id), ...(votes.value ? { feedback: feedback.of(votes.value, fact) } : { feedbackError: votes.error }) }));
+    return { repoKey, facts, ...(votes.error && { feedbackError: votes.error }) };
+  });
+
+  server.handle(setMemoryFeedbackRpc, async ({ where, id, scope, vote }) => {
+    const [{ feedback }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
+    return { feedback: await feedback.set(repoKey, id, scope, vote) };
   });
 
   server.handle(saveMemoryRpc, async ({ where, scope, type, subject, body, paths, pinned, activation, enabled, until }) => {
@@ -613,7 +624,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     const resolved = await runtime.catch(() => null);
     if (!resolved) return;
     resolved.capture.stop();
-    resolved.stopInterop();
+    await Promise.all([resolved.stopInterop(), resolved.feedback.close()]);
     resolved.search?.close();
     const { http } = resolved;
     if (!http) return;

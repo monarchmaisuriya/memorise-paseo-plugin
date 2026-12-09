@@ -39,7 +39,7 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
     const page = options.direction === "after" && options.cursor ? all.filter((entry) => entry.seqEnd > (options.cursor?.seq ?? 0)).slice(0, limit) : all.slice(-limit);
     return { epoch: "e1", entries: page, hasNewer: false, reset: false, staleCursor: false };
   };
-  const paseo = { agents: { ref: (agentId: string) => ({ respondToPermission, timeline: { refetch: refetch(agentId), append: async (row: Record<string, any>) => appended.push({ agentId, row }) } }), list: async () => ({ entries: [] }) }, workspaces: {
+  const paseo = { agents: { ref: (agentId: string) => ({ respondToPermission, timeline: { refetch: refetch(agentId), append: async (row: Record<string, any>) => appended.push({ agentId, row }) } }), list: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } }) }, workspaces: {
       // One workspace per page, so a lookup must follow the cursor.
       list: async ({ page }: { page?: { cursor?: string } } = {}) => {
         const at = Number(page?.cursor ?? 0);
@@ -90,9 +90,77 @@ describe("memorise server entry", () => {
 
   function start(values: MemorySettings = defaults) {
     const fake = fakeServer(values);
-    cleanup = contributeMemory(fake.server, async () => root) as () => unknown;
+    const previous = cleanup;
+    const stop = contributeMemory(fake.server, async () => root);
+    let stopped: Promise<void> | undefined;
+    cleanup = () => stopped ??= (async () => { await previous(); await stop(); })();
     return fake;
   }
+
+  it("records explicit usefulness feedback and clears it without changing the memory", async () => {
+    const fake = start();
+    const where = { repoKey: "github.com/acme/api" };
+    const { fact } = await fake.call("memory.save", { where, scope: "repo", type: "howto", subject: "build", body: "Run make." });
+    expect((await fake.call("memory.list", { where })).facts[0].feedback).toBeNull();
+    await fake.call("memory.feedback.set", { where, id: fact.id, scope: "repo", vote: "useful" });
+    expect((await fake.call("memory.list", { where })).facts[0]).toMatchObject({ ...fact, feedback: { vote: "useful", at: expect.any(String) } });
+    await fake.call("memory.feedback.set", { where, id: fact.id, scope: "repo", vote: "not-useful" });
+    expect((await fake.call("memory.list", { where })).facts[0].feedback.vote).toBe("not-useful");
+    await fake.call("memory.feedback.set", { where, id: fact.id, scope: "repo", vote: null });
+    expect((await fake.call("memory.list", { where })).facts[0].feedback).toBeNull();
+    expect(await new MemoryStore(root).get(fact.id, where.repoKey)).toMatchObject(fact);
+  });
+
+  it("keeps healthy memories manageable when feedback is corrupt and reports unknown votes", async () => {
+    const fake = start();
+    const where = { repoKey: "github.com/acme/api" };
+    const { fact } = await fake.call("memory.save", { where, scope: "repo", type: "howto", subject: "build", body: "Run make." });
+    await writeFile(join(root, "feedback.json"), "{");
+    const listed = await fake.call("memory.list", { where });
+    expect(listed.facts).toHaveLength(1);
+    expect(listed.facts[0].id).toBe(fact.id);
+    expect(listed.facts[0]).not.toHaveProperty("feedback");
+    expect(listed.feedbackError).toContain("Restore a valid backup");
+    await expect(fake.call("memory.feedback.set", { where, id: fact.id, scope: "repo", vote: "useful" })).rejects.toThrow("feedback.json is invalid");
+    expect((await fake.call("memory.pin", { where, id: fact.id, pinned: true })).fact.pinned).toBe(true);
+  });
+
+  it("shares global feedback across project views but rejects another project's fact and wrong scope", async () => {
+    const fake = start();
+    const api = { repoKey: "github.com/acme/api" };
+    const web = { repoKey: "github.com/acme/web" };
+    const { fact: global } = await fake.call("memory.save", { where: api, scope: "global", type: "preference", subject: "style", body: "Small commits." });
+    const { fact: project } = await fake.call("memory.save", { where: api, scope: "repo", type: "howto", subject: "build", body: "Run make." });
+    await fake.call("memory.feedback.set", { where: api, id: global.id, scope: "global", vote: "useful" });
+    expect((await fake.call("memory.list", { where: web })).facts[0].feedback.vote).toBe("useful");
+    await fake.call("memory.feedback.set", { where: web, id: global.id, scope: "global", vote: "not-useful" });
+    expect((await fake.call("memory.list", { where: { repoKey: null } })).facts[0].feedback.vote).toBe("not-useful");
+    await expect(fake.call("memory.feedback.set", { where: web, id: project.id, scope: "repo", vote: "useful" })).rejects.toThrow("chosen scope");
+    await expect(fake.call("memory.feedback.set", { where: api, id: global.id, scope: "repo", vote: "useful" })).rejects.toThrow("chosen scope");
+    await expect(fake.call("memory.feedback.set", { where: api, id: project.id, scope: "global", vote: null })).rejects.toThrow("chosen scope");
+    await fake.call("memory.feedback.set", { where: web, id: global.id, scope: "global", vote: null });
+    expect((await fake.call("memory.list", { where: api })).facts.find((fact: { id: string }) => fact.id === global.id).feedback).toBeNull();
+  });
+
+  it("does not inherit feedback across replacement or move, nor show or recreate deleted and retired memories", async () => {
+    const fake = start();
+    const where = { repoKey: "github.com/acme/api" };
+    const { fact: first } = await fake.call("memory.save", { where, scope: "repo", type: "howto", subject: "build", body: "Run make." });
+    await fake.call("memory.feedback.set", { where, id: first.id, scope: "repo", vote: "useful" });
+    const { fact: next } = await fake.call("memory.update", { where, id: first.id, body: "Run make build." });
+    expect((await fake.call("memory.list", { where })).facts.map((fact: { feedback: unknown }) => fact.feedback)).toEqual([null, null]);
+    await expect(fake.call("memory.feedback.set", { where, id: first.id, scope: "repo", vote: "useful" })).rejects.toThrow("current active memory");
+    await fake.call("memory.feedback.set", { where, id: next.id, scope: "repo", vote: "useful" });
+    const { fact: moved } = await fake.call("memory.move", { where, id: next.id, to: "global" });
+    expect((await fake.call("memory.list", { where })).facts.find((fact: { id: string }) => fact.id === moved.id).feedback).toBeNull();
+    await fake.call("memory.feedback.set", { where, id: moved.id, scope: "global", vote: "useful" });
+    await fake.call("memory.retire", { where, id: moved.id });
+    expect((await fake.call("memory.list", { where })).facts.find((fact: { id: string }) => fact.id === moved.id).feedback).toBeNull();
+    await expect(fake.call("memory.feedback.set", { where, id: moved.id, scope: "global", vote: "useful" })).rejects.toThrow("current active memory");
+    await fake.call("memory.delete", { where, id: moved.id });
+    await expect(fake.call("memory.feedback.set", { where, id: moved.id, scope: "global", vote: null })).rejects.toThrow("current active memory");
+    expect((await fake.call("memory.list", { where })).facts.some((fact: { id: string }) => fact.id === moved.id)).toBe(false);
+  });
 
   it("acts on the key a folder now goes by when the panel names one of its alias keys", async () => {
     const notes = await realpath(tempDir("plugin-alias-"));
@@ -105,6 +173,9 @@ describe("memorise server entry", () => {
     await fake.call("memory.save", { where: { repoKey: alias }, scope: "repo", type: "howto", subject: "notes", body: "Notes are in notes.md." });
     expect((await fake.call("memory.list", { where: { repoKey: kept } })).facts.map((fact: { repoKey: string }) => fact.repoKey)).toEqual([kept]);
     expect((await fake.call("memory.list", { where: { repoKey: alias } })).repoKey).toBe(kept);
+    const [fact] = (await fake.call("memory.list", { where: { repoKey: kept } })).facts;
+    await fake.call("memory.feedback.set", { where: { repoKey: alias }, id: fact.id, scope: "repo", vote: "useful" });
+    expect((await fake.call("memory.list", { where: { repoKey: kept } })).facts[0].feedback.vote).toBe("useful");
     await fake.call("memory.repo-prefs.set", { repoKey: alias, prefs: { capture: "off" } });
     expect((await fake.call("memory.repo-prefs.get", { repoKey: kept })).prefs.capture).toBe("off");
   });
@@ -211,8 +282,7 @@ describe("memorise server entry", () => {
     const fake = fakeServer(defaults, async () => {
       throw new Error("settings store offline");
     });
-    cleanup = () => undefined;
-    contributeMemory(fake.server, async () => root);
+    cleanup = contributeMemory(fake.server, async () => root);
     const cwd = await repoWithOrigin("git@github.com:acme/api.git");
     const { config } = await fake.create({ provider: "codex", cwd, systemPrompt: "Own.", mcpServers: other });
     expect(config.systemPrompt).toMatch(/Memory problem: memory could not be loaded \(Error: settings store offline\)/);

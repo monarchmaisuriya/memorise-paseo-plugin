@@ -14,6 +14,7 @@ import { RepoPrefsCard, TransferCard } from "./repo-tools";
 import { MemorySettingsScreen } from "./settings-screen";
 import { useAllowedTypes } from "./allowed-types";
 import { count, errorText, kindLabel, projectDetail, projectName, relativeDate } from "./copy";
+import { feedbackSummary } from "./feedback-view";
 
 const GLOBAL = "global";
 const ATTENTION_VIEW = "attention";
@@ -245,6 +246,7 @@ function MemoriesView({ repoKey, label, styles }: { repoKey: string | null; labe
             </View>
           )}
           {shown.length > 0 && <Text style={styles.muted}>{count(shown.length, "memory", "memories")}</Text>}
+          {facts.data && <Text style={styles.muted}>{feedbackSummary(shown, facts.data.feedbackError)}</Text>}
           {shown.map((fact) => (
             <FactCard key={fact.id} fact={fact} where={where} hasRepo={repoKey !== null} styles={styles} selected={selected.has(fact.id)} onSelect={selecting ? () => toggle(fact.id) : undefined} />
           ))}

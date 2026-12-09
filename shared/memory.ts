@@ -172,15 +172,29 @@ export const whereSchema = z.union([z.object({ directory: z.string().min(1) }), 
 export type Where = z.infer<typeof whereSchema>;
 const whereInput = z.object({ where: whereSchema });
 
+export const feedbackVoteSchema = z.enum(["useful", "not-useful"]);
+export type FeedbackVote = z.infer<typeof feedbackVoteSchema>;
+export const factFeedbackSchema = z.object({ vote: feedbackVoteSchema, at: z.iso.datetime() });
+export type FactFeedback = z.infer<typeof factFeedbackSchema>;
+
+export const setMemoryFeedbackRpc = defineRpc({
+  name: "memory.feedback.set",
+  input: whereInput.extend({ id: factIdSchema, scope: scopeSchema, vote: feedbackVoteSchema.nullable() }),
+  output: z.object({ feedback: factFeedbackSchema.nullable() }),
+});
+
 export const listMemoriesRpc = defineRpc({
   name: "memory.list",
   input: whereInput,
   output: z.object({
     repoKey: repoKeySchema.nullable(),
+    feedbackError: z.string().optional(),
     facts: z.array(
       factListItemSchema.extend({
         visibleToAgents: z.boolean(),
         usage: z.object({ shown: z.number(), read: z.number(), found: z.number(), lastShown: z.string().nullable() }),
+        feedback: factFeedbackSchema.nullable().optional(),
+        feedbackError: z.string().optional(),
       }),
     ),
   }),

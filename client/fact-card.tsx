@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { deleteMemoryRpc, memoryHistoryRpc, moveMemoryRpc, pinMemoryRpc, restoreMemoryRpc, retireMemoryRpc, revertMemoryRpc, updateMemoryRpc, type Where } from "../shared/memory";
+import { deleteMemoryRpc, memoryHistoryRpc, moveMemoryRpc, pinMemoryRpc, restoreMemoryRpc, retireMemoryRpc, revertMemoryRpc, setMemoryFeedbackRpc, updateMemoryRpc, type FeedbackVote, type Where } from "../shared/memory";
 import { ACTIVATION, errorText, kindLabel, projectName, providerName, relativeDate, shortDate, usageText } from "./copy";
 import { FactEditor } from "./fact-editor";
 import { isEnded, type ListedFact } from "./manager-view";
@@ -79,12 +79,14 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
   const pin = useRpc(pinMemoryRpc);
   const move = useRpc(moveMemoryRpc);
   const remove = useRpc(deleteMemoryRpc);
+  const setFeedback = useRpc(setMemoryFeedbackRpc);
   const [editing, setEditing] = useState(false);
   const [more, setMore] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showCitations, setShowCitations] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const action = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: () => memoryChanged() });
+  const feedback = useMutation({ mutationFn: (vote: FeedbackVote | null) => setFeedback({ where, id: fact.id, scope: fact.scope, vote }), onSuccess: () => memoryChanged() });
   const current = fact.status === "active" && !fact.superseded;
   const title = `“${fact.subject}”`;
   // Archive and move take the memory out of this list, so their notice (with Undo) sits above it.
@@ -119,6 +121,19 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
       </View>
       <Text style={styles.body}>{fact.body}</Text>
       <Text style={styles.muted}>{details.join(" · ")}</Text>
+      {current && (
+        <View style={{ gap: 6 }}>
+          <Text style={styles.muted}>Your feedback: {fact.feedbackError ? "Unavailable (vote unknown)" : fact.feedback?.vote === "useful" ? "Useful" : fact.feedback?.vote === "not-useful" ? "Not useful" : "Not rated"}. This rates usefulness, not factual accuracy.</Text>
+          <View style={styles.row}>
+            <Button label="Useful" tone={fact.feedback?.vote === "useful" ? "primary" : undefined} accessibilityLabel={`Mark ${fact.subject} useful${fact.feedback?.vote === "useful" ? ", current vote" : ""}`} disabled={feedback.isPending || !!fact.feedbackError} styles={styles} onPress={() => feedback.mutate("useful")} />
+            <Button label="Not useful" tone={fact.feedback?.vote === "not-useful" ? "primary" : undefined} accessibilityLabel={`Mark ${fact.subject} not useful${fact.feedback?.vote === "not-useful" ? ", current vote" : ""}`} disabled={feedback.isPending || !!fact.feedbackError} styles={styles} onPress={() => feedback.mutate("not-useful")} />
+            <Button label="Clear" accessibilityLabel={`Clear feedback for ${fact.subject}`} disabled={feedback.isPending || !!fact.feedbackError || !fact.feedback} styles={styles} onPress={() => feedback.mutate(null)} />
+          </View>
+          {feedback.isPending && <Text style={styles.muted}>Saving feedback</Text>}
+          {feedback.error && <Text accessibilityLiveRegion="polite" style={styles.danger}>{errorText(feedback.error)}</Text>}
+          {fact.feedbackError && <Text accessibilityLiveRegion="polite" style={styles.danger}>{fact.feedbackError}</Text>}
+        </View>
+      )}
       {fact.citations.length > 0 && (
         <View style={styles.row}>
           <Button label={showCitations ? "Hide cited files" : `Cites ${fact.citations.length === 1 ? "1 file" : `${fact.citations.length} files`}`} styles={styles} onPress={() => setShowCitations((value) => !value)} />
