@@ -35,6 +35,22 @@ const LOCKDOWN_ENV: Record<Provider, Record<string, string>> = { claude: { CLAUD
 const POLL_MS = 15_000;
 const PERMISSION_BACKOFF_MS = 2_000;
 const MAX_PERMISSION_WAITS = 10;
+const CLEANUP_TIMEOUT_MS = 1_000;
+
+async function beforeDeadline<T>(work: () => Promise<T>, deadline: number, message: string): Promise<T> {
+  if (Date.now() >= deadline) throw new Error(message);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), Math.max(0, deadline - Date.now()));
+  });
+  try {
+    const result = await Promise.race([work(), timeout]);
+    if (Date.now() >= deadline) throw new Error(message);
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function workersDir(root: string): string {
   return join(root, "workers");
@@ -80,54 +96,78 @@ const workspaceLookups = new Map<string, Promise<string>>();
 // archived (checked live), so a workspace per run left a project behind per run. This workspace is
 // made once, found again on later runs (and made again if it was archived), and never archived.
 // Lookups for one folder run one at a time, so two workers starting together share one workspace.
-export function workerWorkspace(paseo: PaseoApi, root: string): Promise<string> {
+export function workerWorkspace(paseo: PaseoApi, root: string, deadline = Date.now() + 5 * 60_000): Promise<string> {
   const dir = workersDir(root);
+  const message = "Finding the Memorise worker workspace exceeded the worker time limit";
+  const within = <T>(work: () => Promise<T>) => beforeDeadline(work, deadline, message);
   const next = (workspaceLookups.get(dir) ?? Promise.resolve("")).catch(() => "").then(async () => {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const real = await realpath(dir);
+    if (Date.now() >= deadline) throw new Error(message);
+    await within(() => mkdir(dir, { recursive: true, mode: 0o700 }));
+    const real = await within(() => realpath(dir));
     let cursor: string | undefined;
     do {
-      const { entries, pageInfo } = await paseo.workspaces.list({ includeBackground: true, page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+      const { entries, pageInfo } = await within(() => paseo.workspaces.list({ includeBackground: true, page: { limit: 200, ...(cursor ? { cursor } : {}) } }));
       const found = entries.find((workspace) => [workspace.workspaceDirectory, workspace.projectRootPath].some((folder) => folder !== undefined && (resolve(folder) === real || resolve(folder) === resolve(dir))));
       if (found) return found.id;
       cursor = pageInfo.hasMore && pageInfo.nextCursor ? pageInfo.nextCursor : undefined;
     } while (cursor);
-    const created = await paseo.workspaces.create({ source: { kind: "directory", path: dir }, background: true, title: WORKER_WORKSPACE_TITLE });
+    const created = await within(() => paseo.workspaces.create({ source: { kind: "directory", path: dir }, background: true, title: WORKER_WORKSPACE_TITLE }));
     return created.id;
   });
-  workspaceLookups.set(dir, next);
-  return next;
+  const bounded = within(() => next);
+  workspaceLookups.set(dir, bounded);
+  void bounded.finally(() => {
+    if (workspaceLookups.get(dir) === bounded) workspaceLookups.delete(dir);
+  }).catch(() => undefined);
+  return bounded;
 }
 
-// Runs one worker to completion in the hidden worker workspace and returns its final message. The
-// worker is archived afterwards whatever happens; the workspace stays.
+// Startup and execution share one deadline. Archive gets a separate bounded cleanup attempt; the
+// daemon also archives on the terminal turn so completion survives plugin unload. The workspace stays.
 export async function runWorker(paseo: PaseoApi, root: string, job: WorkerJob, onCreated: (agentId: string) => void): Promise<string> {
-  const workspaceId = await workerWorkspace(paseo, root);
+  if (!Number.isFinite(job.timeoutMs) || job.timeoutMs <= 0) throw new Error("Worker timeoutMs must be finite and positive");
+  const deadline = Date.now() + job.timeoutMs;
+  const message = `${job.title} did not finish in ${Math.round(job.timeoutMs / 1000)} s`;
+  const within = <T>(work: () => Promise<T>) => beforeDeadline(work, deadline, message);
+  const workspaceId = await workerWorkspace(paseo, root, deadline);
   let handle: Awaited<ReturnType<PaseoApi["agents"]["create"]>> | null = null;
   try {
     // Created through the workspace, so Paseo places the worker in it instead of making a new one.
-    handle = await paseo.workspaces.ref(workspaceId).agents.create({
-      title: job.title,
-      config: { provider: await resolveModel(paseo, job.provider, job.model), modeId: RESTRICTED_MODES[job.provider], options: LOCKDOWN_OPTIONS[job.provider], mcpServers: {} },
-      env: { ...LOCKDOWN_ENV[job.provider], [WORKER_ENV]: WORKER_ROLE },
-      prompt: job.prompt,
-      ...(job.provider === "opencode" ? {} : { outputSchema: job.outputSchema }),
-      background: !job.notify,
-    });
-    onCreated(handle.id);
-    const deadline = Date.now() + job.timeoutMs;
+    const provider = await within(() => resolveModel(paseo, job.provider, job.model));
+    let creating: Promise<Awaited<ReturnType<PaseoApi["agents"]["create"]>>> | undefined;
+    try {
+      handle = await within(() => {
+        creating = paseo.workspaces.ref(workspaceId).agents.create({
+          title: job.title,
+          config: { provider, modeId: RESTRICTED_MODES[job.provider], options: LOCKDOWN_OPTIONS[job.provider], mcpServers: {} },
+          env: { ...LOCKDOWN_ENV[job.provider], [WORKER_ENV]: WORKER_ROLE },
+          prompt: job.prompt,
+          ...(job.provider === "opencode" ? {} : { outputSchema: job.outputSchema }),
+          background: !job.notify,
+          // The daemon owns terminal-turn cleanup even if this plugin unloads before the reply.
+          autoArchive: true,
+        });
+        return creating;
+      });
+    } catch (error) {
+      // Keep the exact returned handle: timing out a request does not cancel remote creation.
+      void creating?.then((late) => archiveWorker(late), () => undefined);
+      throw error;
+    }
+    const active = handle;
+    onCreated(active.id);
     let permissionWaits = 0;
     for (;;) {
       const left = deadline - Date.now();
       if (left <= 0) throw new Error(`${job.title} did not finish in ${Math.round(job.timeoutMs / 1000)} s`);
-      const result = await handle.waitForFinish(Math.min(left, POLL_MS));
+      const result = await within(() => active.waitForFinish(Math.min(left, POLL_MS)));
       if (result.status === "timeout") continue;
       // The worker asked for a tool. The plugin's permission hook denies it; Paseo answers this wait
       // at once while the request is pending, so wait before asking again instead of spinning.
       if (result.status === "permission") {
         permissionWaits += 1;
         if (permissionWaits > MAX_PERMISSION_WAITS) throw new Error(`${job.title} kept asking for tools; stopped`);
-        await new Promise((resolve) => setTimeout(resolve, PERMISSION_BACKOFF_MS));
+        await within(() => new Promise((resolve) => setTimeout(resolve, Math.min(PERMISSION_BACKOFF_MS, left))));
         continue;
       }
       if (result.status === "error") throw new Error(`${job.title} failed: ${result.error ?? "unknown error"}`);
@@ -135,8 +175,13 @@ export async function runWorker(paseo: PaseoApi, root: string, job: WorkerJob, o
       return result.lastMessage;
     }
   } finally {
-    await handle?.archive().catch((error: unknown) => console.error(`[memorise] could not archive worker ${handle?.id}: ${String(error)}`));
+    if (handle) await archiveWorker(handle);
   }
+}
+
+async function archiveWorker(handle: Awaited<ReturnType<PaseoApi["agents"]["create"]>>): Promise<void> {
+  await beforeDeadline(() => handle.archive(), Date.now() + CLEANUP_TIMEOUT_MS, `Archiving worker ${handle.id} exceeded ${CLEANUP_TIMEOUT_MS} ms; termination is unconfirmed`)
+    .catch((error: unknown) => console.error(`[memorise] could not archive worker ${handle.id}; termination is unconfirmed: ${String(error)}`));
 }
 
 // Workers answer with JSON, sometimes wrapped in a Markdown code fence or a sentence.

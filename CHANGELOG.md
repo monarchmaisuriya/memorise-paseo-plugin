@@ -4,6 +4,14 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-09
+
+### Fixed
+
+- Apply one finite deadline to worker workspace lookup, model discovery, agent creation and execution. Expired lookup work no longer blocks the next worker for the same folder.
+- Archive exact late-created worker handles and bound each archive attempt to 1 second, logging unconfirmed termination instead of waiting forever.
+- Ask the daemon to auto-archive single-turn helpers after their terminal turn, so finished helpers do not rely on a loaded plugin for cleanup. Immediate cancellation of an unfinished helper during plugin unload is not guaranteed.
+
 ## [0.17.0] - 2026-12-03
 
 ### Changed
