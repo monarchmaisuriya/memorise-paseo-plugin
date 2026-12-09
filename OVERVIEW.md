@@ -25,7 +25,7 @@ The background agents read text that may contain instructions planted in a sessi
 - OpenCode: a single rule denies every tool, Paseo's included.
 - Codex cannot switch off its shell. Its workers run in a read-only sandbox without network or web search, and anything beyond reading must ask, which the plugin denies. A misled Codex worker could still read files and put what it read into a proposal, which you see before approving.
 
-Workers are archived when they finish, and leftovers from an interrupted run are removed when the plugin next starts.
+The daemon auto-archives workers after their terminal turn. Startup and execution share one finite deadline; exact late-created handles also receive a bounded archive attempt. An unconfirmed archive is logged. Immediate cancellation of an unfinished worker during plugin unload is not guaranteed; leftovers are checked when the plugin next starts.
 
 - By default each session is read by the provider that ran it, so no transcript is sent to another provider. You can choose one provider for all sessions instead.
 - The transcript sent is a summary: your messages, the agent's replies, commands with exit codes, and files touched. Secret-shaped text is replaced before it is sent. Reasoning and tool output are left out.
