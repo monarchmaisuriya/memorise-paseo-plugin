@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.19.4] - 2026-12-10
+
+- The chat footer line ("N memory suggestions from this chat waiting") is removed. The suggestions card in the chat and the sidebar still show what waits for review.
+
 ## [0.19.3] - 2026-12-10
 
 - The footer leaves 12 px above it. The memory receipt in the chat is drawn as a step-style row with the Memorise icon.
