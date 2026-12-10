@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.19.5] - 2026-12-10
+
+- The memories-to-review card starts with a monochrome brain icon and puts its fold chevron at the right end, as the plan box at the end of a chat does. Each suggestion's fold mark is a chevron too.
+
 ## [0.19.4] - 2026-12-10
 
 - The chat footer line ("N memory suggestions from this chat waiting") is removed. The suggestions card in the chat and the sidebar still show what waits for review.
