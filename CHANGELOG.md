@@ -2,6 +2,11 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.19.1] - 2026-12-10
+
+- Fixed: the chat footer counted every suggestion waiting in the project (239 in one chat), so every chat in a busy project showed the same large number. It now counts only the suggestions that chat made. The sidebar still shows the project's total.
+- Fixed: the footer line ran into Paseo's turn status drawn after it. It is now its own bordered line with space above.
+
 ## [0.19.0] - 2026-12-10
 ### Added
 

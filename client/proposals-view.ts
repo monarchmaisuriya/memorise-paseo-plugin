@@ -52,8 +52,10 @@ export async function decideEach(ids: readonly string[], decide: (id: string) =>
   return failed;
 }
 
-// The chat footer's line: how many suggestions wait for this chat's project, or null for none.
-export function waitingFooterText(waiting: number | undefined): string | null {
-  if (!waiting || waiting <= 0) return null;
-  return `${waiting} memory ${waiting === 1 ? "suggestion" : "suggestions"} waiting`;
+// The chat footer's line: how many suggestions this chat made that still wait, or null for none. The project's whole
+// backlog is the sidebar's to show; repeating it at the end of every chat in the project says nothing about the chat.
+export function waitingFooterText(proposals: readonly { source: { agentId: string | null } }[] | undefined, agentId: string): string | null {
+  const waiting = proposals?.filter((proposal) => proposal.source.agentId === agentId).length ?? 0;
+  if (waiting <= 0) return null;
+  return `${waiting} memory ${waiting === 1 ? "suggestion" : "suggestions"} from this chat waiting`;
 }
