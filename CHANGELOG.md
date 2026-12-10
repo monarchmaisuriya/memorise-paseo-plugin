@@ -2,6 +2,12 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.19.2] - 2026-12-10
+
+- The chat footer looks like Paseo's own step rows: the Memorise icon, muted text and the same left inset, with no filled card.
+- The footer waits until the chat's turn finishes, so it never sits inside a live reply.
+- The footer can be dismissed. It stays hidden for that chat, in every app, until the chat makes a newer suggestion.
+
 ## [0.19.1] - 2026-12-10
 
 - Fixed: the chat footer counted every suggestion waiting in the project (239 in one chat), so every chat in a busy project showed the same large number. It now counts only the suggestions that chat made. The sidebar still shows the project's total.

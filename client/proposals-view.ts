@@ -52,10 +52,21 @@ export async function decideEach(ids: readonly string[], decide: (id: string) =>
   return failed;
 }
 
-// The chat footer's line: how many suggestions this chat made that still wait, or null for none. The project's whole
-// backlog is the sidebar's to show; repeating it at the end of every chat in the project says nothing about the chat.
-export function waitingFooterText(proposals: readonly { source: { agentId: string | null } }[] | undefined, agentId: string): string | null {
-  const waiting = proposals?.filter((proposal) => proposal.source.agentId === agentId).length ?? 0;
-  if (waiting <= 0) return null;
-  return `${waiting} memory ${waiting === 1 ? "suggestion" : "suggestions"} from this chat waiting`;
+// Agent metadata key holding the newest suggestion time the footer was dismissed at, so a dismissal
+// lasts across apps and ends when the chat makes a newer suggestion.
+export const FOOTER_DISMISSED_KEY = "memorise.footerDismissedAt";
+
+// The chat footer's line: how many suggestions this chat made that still wait, or null when there is
+// nothing to say. The project's whole backlog is the sidebar's to show. Nothing while a turn runs, so the
+// line never sits inside a live reply, and nothing once dismissed until a newer suggestion arrives.
+export function waitingFooter(
+  proposals: readonly { source: { agentId: string | null }; created: string }[] | undefined,
+  chat: { agentId: string; running: boolean; dismissedAt: string | null },
+): { text: string; newest: string } | null {
+  if (chat.running) return null;
+  const own = proposals?.filter((proposal) => proposal.source.agentId === chat.agentId) ?? [];
+  if (own.length === 0) return null;
+  const newest = own.reduce((latest, proposal) => (proposal.created > latest ? proposal.created : latest), own[0].created);
+  if (chat.dismissedAt !== null && newest <= chat.dismissedAt) return null;
+  return { text: `${own.length} memory ${own.length === 1 ? "suggestion" : "suggestions"} from this chat waiting`, newest };
 }
