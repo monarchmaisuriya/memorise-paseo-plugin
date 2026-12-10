@@ -13,7 +13,7 @@ export interface FactUsage {
   lastShown: string | null;
 }
 
-const COMPACT_AT_BYTES = 2 * 1024 * 1024;
+export const COMPACT_AT_BYTES = 2 * 1024 * 1024;
 const eventSchema = z.object({ time: z.string(), kind: z.enum(["shown", "read", "found"]), ids: z.array(z.string()) });
 const summarySchema = z.record(z.string(), z.object({ shown: z.number(), read: z.number(), found: z.number(), lastShown: z.string().nullable() }));
 

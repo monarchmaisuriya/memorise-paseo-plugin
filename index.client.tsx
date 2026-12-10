@@ -8,6 +8,7 @@ import { ReceiptCard } from "./client/receipt-card";
 import { parseRemember, REMEMBER_HINT } from "./client/remember";
 import { MemorySettingsScreen } from "./client/settings-screen";
 import { MemoriseSidebarItem } from "./client/sidebar-item";
+import { SuggestionsFooter } from "./client/suggestions-footer";
 import { listMemoriesRpc, listTypesRpc, PROPOSALS_CARD_KIND, proposalsCardSchema, RECEIPT_KIND, receiptSchema, saveMemoryRpc } from "./shared/memory";
 
 export default function contribute(client: PluginClientContext) {
@@ -68,6 +69,8 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addTimelineRenderer({ kind: RECEIPT_KIND, version: 1, schema: receiptSchema, Component: ReceiptCard }),
   ];
+  // Apps before Paseo 0.20.3 have no chat footer.
+  if (client.addChatFooterItem) removers.push(client.addChatFooterItem({ id: "suggestions", Component: SuggestionsFooter }));
   return () => {
     for (const remove of removers) remove();
   };

@@ -28,6 +28,20 @@ describe("memory tool use in a turn", () => {
   });
 });
 
+describe("memory tool use from the MCP identity Paseo names", () => {
+  it("counts by server and tool, whatever the provider calls it, and ignores other servers' tools of the same name", () => {
+    const mcp = (name: string, server: string, tool: string) => ({ ...call(name), mcp: { server, tool } }) as AgentTimelineItem;
+    const items = [
+      mcp("read", "paseo-memorise", "memory_read"),
+      mcp("anything", "paseo-memorise-write", "memory_write"),
+      mcp("memory_search", "paseo-memorise", "memory_search"),
+      mcp("mcp__other__memory_read", "other", "memory_read"),
+      mcp("x", "paseo-memorise", "future_tool"),
+    ];
+    expect(memoryToolUse(items)).toEqual({ opened: 1, searched: 1, saved: 1, archived: 0, other: 1 });
+  });
+});
+
 describe("receipts store", () => {
   it("keeps each agent's listed count, running totals, and counted-up-to position across restarts", async () => {
     const root = tempDir("receipts-");

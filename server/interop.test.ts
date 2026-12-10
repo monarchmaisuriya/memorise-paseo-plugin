@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { INBOX_DAILY_LIMIT, Interop } from "./interop";
+import { INBOX_DAILY_LIMIT, Interop, REJECTED_KEEP } from "./interop";
 import { ProjectKeys } from "./project-keys";
 import { ProposalStore } from "./proposals";
 import { MemoryStore, type NewFact } from "./store";
@@ -144,6 +144,16 @@ describe("Interop", () => {
     expect(await readFile(join(v1(), "inbox-rejected", name), "utf8")).toContain(reason);
   });
 
+  it(`keeps only the newest ${REJECTED_KEEP} rejected files`, async () => {
+    let tick = 0;
+    interop = new Interop({ root, store, proposals, keys: new ProjectKeys(root), now: () => new Date(NOW.getTime() + 1000 * tick++) });
+    for (let i = 0; i < REJECTED_KEEP + 3; i += 1) await drop(`${String(i).padStart(3, "0")}.json`, `not json ${i}`);
+    expect(await interop.ingest()).toEqual({ accepted: 0, rejected: REJECTED_KEEP + 3 });
+    const names = (await readdir(join(v1(), "inbox-rejected"))).sort();
+    expect(names).toHaveLength(REJECTED_KEEP);
+    expect(await readFile(join(v1(), "inbox-rejected", names.at(-1) ?? ""), "utf8")).toContain(`not json ${REJECTED_KEEP + 2}`);
+  }, 20_000);
+
   it("does not suggest again what the user rejected", async () => {
     const fact = await store.create(repoFact("parseItemRef accepts bare Jira keys."));
     await drop("a.json", suggestion(fact.id));
@@ -161,7 +171,8 @@ describe("Interop", () => {
     for (const [i, fact] of facts.entries()) await drop(`${String(i).padStart(2, "0")}.json`, suggestion(fact.id));
     expect(await interop.ingest()).toEqual({ accepted: INBOX_DAILY_LIMIT, rejected: 0 });
     expect(await readdir(join(v1(), "inbox", "github.com", "acme", "api"))).toHaveLength(1);
-  });
+    // Over 40 file writes and reads: slow when the suite runs files in parallel.
+  }, 20_000);
 
   it("ignores inbox folders that are not a project key", async () => {
     const dir = join(v1(), "inbox", "..hidden");

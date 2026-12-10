@@ -308,6 +308,19 @@ describe("memory MCP servers", () => {
     expect((await call(reader, "memory_read", { id: global.id })).isError).toBe(true);
   });
 
+  it("keeps the audit log bounded, dropping its oldest lines", async () => {
+    await new Promise((resolve) => http.close(resolve));
+    http = await new MemoryMcp({ store, tokens, search: new SearchIndex(store.root), usage: new UsageLog(store.root), keys, expiryDays: async () => 60, includeGlobal: async () => true, types: async () => allowedTypes([]), auditMaxBytes: 1024 }).listen(0);
+    port = (http.address() as AddressInfo).port;
+    const reader = await connect("read", bearer({ repoKey: REPO, cwd: "/tmp", provider: "claude" }));
+    for (let i = 0; i < 20; i += 1) await call(reader, "memory_search", { query: `query${i}` });
+    const text = await readFile(join(store.root, "audit.jsonl"), "utf8");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024);
+    const lines = text.trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.at(-1)).toMatchObject({ tool: "memory_search", outcome: "ok" });
+  });
+
   it("refuses the GET event stream", async () => {
     const response = await fetch(`http://127.0.0.1:${port}/mcp/read`, { headers: { Authorization: bearer({ repoKey: REPO, cwd: "/tmp", provider: "claude" }), Accept: "text/event-stream" } });
     expect(response.status).toBe(405);

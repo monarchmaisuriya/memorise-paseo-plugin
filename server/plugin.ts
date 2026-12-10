@@ -45,7 +45,7 @@ import {
 import { Capture } from "./capture";
 import { checkCitations } from "./citations";
 import { buildMemorySection, INDEX_MAX_BYTES, withMemorySection, withoutMemorySection } from "./index-prompt";
-import { MemoryMcp, mcpServerEntries, READ_SERVER, WRITE_SERVER } from "./mcp";
+import { MemoryMcp, mcpServerEntries, mcpToolOf, READ_SERVER, WRITE_SERVER } from "./mcp";
 import { loadTokenSecret, TokenAuthority } from "./mcp-auth";
 import { ProposalStore } from "./proposals";
 import { memoryToolUse, Receipts } from "./receipts";
@@ -61,7 +61,7 @@ import { formatExport, importKey, parseImport } from "./transfer";
 import { UsageLog, usageOf } from "./usage";
 import { isVisibleToAgents, orderForAgents, rankWithReasons } from "./visibility";
 import { PathMatcher, recentFiles, workFiles } from "./work-files";
-import { markProjectRoots, openRepoCheckouts } from "./workspaces";
+import { markProjectRoot, markProjectRoots, openRepoCheckouts } from "./workspaces";
 import { isWorkerRequest } from "./workers";
 import { Interop } from "./interop";
 import { MemoryFeedback } from "./feedback";
@@ -69,8 +69,8 @@ import { MemoryFeedback } from "./feedback";
 const CITATION_BUDGET_MS = 1_000;
 const PATH_MATCH_BUDGET_MS = 500;
 const BY_USER = { by: "user" as const, provider: null, branch: null, commit: null };
-// The permission requests Claude sends for the two tools of the read server (see buildReadServer).
-const READ_TOOL_REQUESTS = new Set(["memory_search", "memory_read"].map((tool) => `mcp__${READ_SERVER}__${tool}`));
+// The two tools of the read server (see buildReadServer).
+const READ_TOOLS = new Set(["memory_search", "memory_read"]);
 
 interface Runtime {
   root: string;
@@ -152,9 +152,6 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     const keys = new ProjectKeys(root, async (key) => (await store.list(key)).some((fact) => fact.scope === "repo") || (await proposals.list(key)).length > 0);
     await mergeAliasKeys(store, proposals, keys);
     const capture = new Capture({ root, store, proposals, usage, repoPrefs, keys, settings: currentSettings });
-    capture.startWeeklyTidy(() => store.repoKeys());
-    capture.startProjectScans();
-    const stopInterop = new Interop({ root, store, proposals, keys }).start();
     const { mcpPort } = await currentSettings();
     const mcp = new MemoryMcp({
       store,
@@ -168,17 +165,23 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       types: currentTypes,
     });
     const receipts = new Receipts(root);
-    const base = { root, store, tokens, search, usage, feedback, proposals, repoPrefs, keys, receipts, capture, stopInterop, port: mcpPort };
+    let listening: { mcpProblem: string | null; http: Server | null };
     try {
       const http = await mcp.listen(mcpPort);
       console.log(`[memorise] store ${root}; MCP on 127.0.0.1:${mcpPort}`);
-      return { ...base, mcpProblem: null, http };
+      listening = { mcpProblem: null, http };
     } catch (error) {
       // Agents keep their stored MCP address, so never silently move to another port.
       const problem = `the memory tool server could not listen on 127.0.0.1:${mcpPort} (${String(error)}); change the port in Settings > Plugins > Memorise and reload the plugin`;
       console.error(`[memorise] ${problem}`);
-      return { ...base, mcpProblem: problem, http: null };
+      listening = { mcpProblem: problem, http: null };
     }
+    // Timers start only once nothing above can fail: a failed start returns no runtime, so the
+    // plugin's cleanup would have nothing to stop them with.
+    capture.startWeeklyTidy(() => store.repoKeys());
+    capture.startProjectScans();
+    const stopInterop = new Interop({ root, store, proposals, keys }).start();
+    return { root, store, tokens, search, usage, feedback, proposals, repoPrefs, keys, receipts, capture, stopInterop, port: mcpPort, ...listening };
   })();
   runtime.catch((error: unknown) => console.error(`[memorise] failed to start: ${String(error)}`));
 
@@ -235,6 +238,12 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // depends only on the folder, so agents created together in one folder share it.
   const listedByFolder = new Map<string, { count: number; at: number }>();
   const RECEIPT_MATCH_MS = 60_000;
+  // Entries are kept until they expire, not removed on use, so agents created together share one.
+  const rememberListed = (folder: string, count: number) => {
+    const now = Date.now();
+    for (const [key, entry] of listedByFolder) if (now - entry.at > RECEIPT_MATCH_MS) listedByFolder.delete(key);
+    listedByFolder.set(folder, { count, at: now });
+  };
   // A new row per update, never a reused id: Paseo stretches a replaced row across every reply in
   // between and refuses to fork from those replies. Go back to one replaced row once Paseo's fork
   // check ignores plugin rows.
@@ -244,7 +253,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       .timeline.append({ type: "plugin", id: `${RECEIPT_KIND}:${randomUUID()}`, kind: RECEIPT_KIND, version: 1, data: receipt })
       .catch((error: unknown) => console.error(`[memorise] could not show the memory receipt for agent ${agentId}: ${error instanceof Error ? error.message : String(error)}`));
 
-  server.before("agent.create", async ({ request }, { paseo }) => {
+  server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     const { config } = request;
     // Always drop what a parent agent passed down: a child may run in another repo.
     const ownNames = new Set<string>([READ_SERVER, WRITE_SERVER]);
@@ -267,7 +276,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       const prepared = await prepareMemory(config.cwd, values);
       if (prepared.off) return { ...request, config: stripped };
       const { repoKey, section } = prepared;
-      if (values.showInAgentChats) listedByFolder.set(resolve(config.cwd), { count: section.shownIds.length, at: Date.now() });
+      if (values.showInAgentChats) rememberListed(resolve(config.cwd), section.shownIds.length);
       await usage.record("shown", section.shownIds).catch((error: unknown) => console.error(`[memorise] usage log write failed: ${String(error)}`));
       const token = tokens.mint({ repoKey, cwd: config.cwd, provider });
       return {
@@ -292,21 +301,25 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     if (!supportedProvider(provider) || !(await currentSettings()).enabled) return false;
     const { repoPrefs, keys, mcpProblem } = await runtime;
     if (mcpProblem !== null) return false;
-    const repoKey = await keys.keyOf(cwd).catch(() => null);
+    const repoKey = await keys.keyOf(cwd).catch((error: unknown) => {
+      console.error(`[memorise] project of ${cwd} unknown for a permission request (${error instanceof Error ? error.message : String(error)}); treated as having memory on`);
+      return null;
+    });
     return repoKey === null || (await repoPrefs.get(repoKey)).enabled;
   }
 
   // Reads are approved for the agent; writes still go to the user. Claude names the tool
   // mcp__<server>__<tool>, and only the two read tools are approved; Codex only names the server.
   // Every request from the plugin's own workers is denied: they only read the text they were given.
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
+  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
     const { capture } = await runtime;
     capture.remember(paseo);
     if (capture.isWorker(agent.id, agent.cwd)) {
       await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "deny", message: "Memory workers may not use tools." } });
       return;
     }
-    const isRead = READ_TOOL_REQUESTS.has(request.name) || (request.name === "CodexMcpElicitation" && request.metadata?.serverName === READ_SERVER);
+    const tool = mcpToolOf(request);
+    const isRead = tool?.server === READ_SERVER && (tool.tool === null || READ_TOOLS.has(tool.tool));
     if (!isRead || !(await currentSettings()).autoApproveReads) return;
     if (!(await givesMemoryTools(agent.provider, agent.cwd))) return;
     await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
@@ -315,24 +328,24 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // A new workspace's project is queued for a scan when automatic project scans are on and it is due.
   // The hook returns at once: a scan takes longer than Paseo waits for a hook. Workspaces of the
   // plugin's own workers are never scanned.
-  server.on("workspace.created", async ({ workspace }, { paseo }) => {
+  server.addHook("workspace.create.after", async ({ workspace }, { paseo }) => {
     const { capture, keys, root } = await runtime;
     capture.remember(paseo);
     if (capture.isWorker("", workspace.cwd)) return;
     // The new workspace's project may be a new project root: folders below it share its memory.
-    void markProjectRoots(paseo, root, keys)
+    void markProjectRoot(paseo, root, keys, workspace.projectId)
       .then(() => keys.keyOf(workspace.cwd))
       .then((repoKey) => capture.scanIfDue(repoKey, workspace.cwd))
       .catch((error: unknown) => console.error(`[memorise] automatic project scan of ${workspace.cwd}: ${error instanceof Error ? error.message : String(error)}`));
   });
 
-  server.on("agent.turn_started", async ({ agent }) => {
+  server.addHook("agent.turn.before", async ({ agent }) => {
     const { capture } = await runtime;
     capture.onTurnStarted(agent.id);
   });
 
   // A new agent's receipt: the memories it was given. Agents Memorise did not prepare get none.
-  server.on("agent.created", async ({ agent }, { paseo }) => {
+  server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
     const { capture, receipts } = await runtime;
     capture.remember(paseo);
     const listed = listedByFolder.get(resolve(agent.cwd));
@@ -348,7 +361,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     if (receipt) await appendReceipt(paseo, agent.id, receipt);
   });
 
-  server.on("agent.turn_ended", async ({ agent }, { paseo }) => {
+  server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
     const { capture, receipts } = await runtime;
     await capture.onTurnEnded(agent, paseo);
     if (capture.isWorker(agent.id, agent.cwd) || !(await currentSettings()).showInAgentChats) return;
@@ -623,8 +636,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   return async () => {
     const resolved = await runtime.catch(() => null);
     if (!resolved) return;
-    resolved.capture.stop();
-    await Promise.all([resolved.stopInterop(), resolved.feedback.close()]);
+    await Promise.all([resolved.capture.stop(), resolved.stopInterop(), resolved.feedback.close()]);
     resolved.search?.close();
     const { http } = resolved;
     if (!http) return;

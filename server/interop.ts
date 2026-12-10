@@ -15,6 +15,7 @@ export const INTEROP_VERSION = 1;
 export const HEARTBEAT_MS = 2 * 60_000;
 export const INBOX_DAILY_LIMIT = 20;
 const INBOX_MAX_BYTES = 16 * 1024;
+export const REJECTED_KEEP = 50;
 
 const pluginIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Expected a plugin id such as contextualise");
 
@@ -92,11 +93,15 @@ export class Interop {
     return found;
   }
 
+  // Names start with the time, so name order is age order; only the newest REJECTED_KEEP are kept.
   private async reject(path: string, reason: string): Promise<void> {
-    const target = join(this.dir, "inbox-rejected", `${this.now().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`);
+    const rejectedDir = join(this.dir, "inbox-rejected");
+    const target = join(rejectedDir, `${this.now().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`);
     const original = await readFile(path, "utf8").catch(() => "");
     await writeAtomically(target, { reason, original });
     await rm(path, { force: true });
+    const kept = (await readdir(rejectedDir)).filter((name) => name.endsWith(".json")).sort();
+    for (const name of kept.slice(0, Math.max(0, kept.length - REJECTED_KEEP))) await rm(join(rejectedDir, name), { force: true });
     console.error(`[memorise] rejected an interop suggestion (${path}): ${reason}`);
   }
 
