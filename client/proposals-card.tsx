@@ -6,6 +6,7 @@ import type { z } from "zod";
 import { approveProposalRpc, listProposalsRpc, type proposalsCardSchema, rejectProposalRpc } from "../shared/memory";
 import { memoryChanged, onMemoryChanged } from "./memory-events";
 import { count, errorText, kindLabel } from "./copy";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { Badge, Button, type Styles, useStyles } from "./panel-ui";
 import { cardHeading, cardSuggestions, decideEach, oneLine, reviewedText, sameIds } from "./proposals-view";
 
@@ -14,13 +15,19 @@ type Listed = NonNullable<CardData["saved"]>[number];
 type Decision = "approve" | "reject";
 
 // Spacing, in one place: the card's inner edge, the space above and below each line of the card,
-// and the width of the open-or-closed mark, which the lines under a title are indented by.
+// the heading icon, and how far the lines under a title are indented (the icon and the gap after it).
 const EDGE = 12;
 const LINE = 8;
-const MARK = 16;
+const ICON = 15;
+const MARK = ICON + LINE;
 
+// A suggestion's fold mark: a chevron in the indent the lines under its title use.
 function Mark({ open, styles }: { open: boolean; styles: Styles }) {
-  return <Text style={[styles.muted, { width: MARK }]}>{open ? "▾" : "▸"}</Text>;
+  return (
+    <View style={{ width: MARK }}>
+      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={ICON} color={styles.muted.color} />
+    </View>
+  );
 }
 
 // The card's box and top line. Pressing the top line folds the card down to that line and opens it
@@ -32,12 +39,14 @@ function Frame({ waiting, autoSaved, startOpen, actions, styles, children }: { w
     <View style={{ borderWidth: 1, borderColor: styles.card.borderColor, borderRadius: 10, padding: EDGE }}>
       <View style={styles.row}>
         {/* No label of its own, so a screen reader reads the count; `expanded` says which way it is. */}
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={() => setOpen((value) => !value)} style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 200 }}>
-          <Mark open={open} styles={styles} />
-          <Text style={[styles.muted, { flexShrink: 1 }]}>
+        {/* A monochrome icon first and the fold chevron at the right end, as the other review cards at the end of a chat. */}
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={() => setOpen((value) => !value)} style={{ flexDirection: "row", alignItems: "center", gap: LINE, flexGrow: 1, flexShrink: 1, flexBasis: 200 }}>
+          <Icon name="Brain" size={ICON} color={styles.muted.color} />
+          <Text style={[styles.muted, { flex: 1, minWidth: 0 }]}>
             <Text style={{ color: styles.body.color }}>{heading.lead}</Text>
             {heading.rest}
           </Text>
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={ICON} color={styles.muted.color} />
         </Pressable>
         {/* One group, so on a narrow screen the buttons move under the text together. */}
         {open && actions && <View style={[styles.row, { flexShrink: 1, paddingLeft: MARK }]}>{actions}</View>}
