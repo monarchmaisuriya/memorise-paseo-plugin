@@ -39,7 +39,7 @@ export function SuggestionsFooter({ agentId, theme, openScreen }: PluginChatFoot
   };
   const muted = theme.colors.foregroundMuted;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4, paddingLeft: 12, paddingRight: 4, minHeight: 32 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12, paddingLeft: 12, paddingRight: 4, minHeight: 32 }}>
       <Icon name="Brain" size={16} color={muted} />
       <Text style={{ flex: 1, fontSize: 14, color: muted }} numberOfLines={1}>
         {footer.text}
