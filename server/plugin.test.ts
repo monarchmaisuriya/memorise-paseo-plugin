@@ -13,21 +13,22 @@ import { MemoryStore } from "./store";
 import { tempDir } from "./test-temp-dir";
 
 type Handler = (...args: never[]) => unknown;
+const originalSetInterval = globalThis.setInterval;
+const originalClearInterval = globalThis.clearInterval;
 
 function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown>) {
-  const before = new Map<string, Handler>();
-  const on = new Map<string, Handler>();
+  const hooks = new Map<string, Handler>();
   const rpc = new Map<string, Handler>();
   const respondToPermission = vi.fn(async (_input: { requestId: string }) => undefined);
   const server = {
     registerSettings: () => ({ read: readSettings ?? (async () => ({ status: "ready", revision: "1", values })), subscribe: () => () => undefined }),
-    before: (name: string, handler: Handler) => before.set(name, handler),
-    on: (name: string, handler: Handler) => on.set(name, handler),
+    addHook: (name: string, handler: Handler) => hooks.set(name, handler),
     handle: (contract: { name: string }, handler: Handler) => rpc.set(contract.name, handler),
     registerProvider: () => undefined,
     registerUsageSource: () => undefined,
   } as unknown as PluginServerContext;
-  const workspaces: { workspaceDirectory?: string; projectRootPath: string; projectKind?: string }[] = [];
+  const workspaces: { workspaceDirectory?: string; projectRootPath: string; projectKind?: string; projectId?: string }[] = [];
+  const workspaceListings = { count: 0 };
   // Rows appended to agents' chats, by agent id.
   const appended: { agentId: string; row: Record<string, any> }[] = [];
   // Each agent's timeline, served only through refetch, as Paseo does: "after" a cursor, or the
@@ -42,27 +43,30 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
   const paseo = { agents: { ref: (agentId: string) => ({ respondToPermission, timeline: { refetch: refetch(agentId), append: async (row: Record<string, any>) => appended.push({ agentId, row }) } }), list: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } }) }, workspaces: {
       // One workspace per page, so a lookup must follow the cursor.
       list: async ({ page }: { page?: { cursor?: string } } = {}) => {
+        workspaceListings.count += 1;
         const at = Number(page?.cursor ?? 0);
         return { entries: workspaces.slice(at, at + 1), pageInfo: { hasMore: at + 1 < workspaces.length, nextCursor: String(at + 1), prevCursor: null } };
       },
     },
+    projects: { list: async () => ({ projects: workspaces.map(({ projectRootPath, projectKind, projectId = "p-1" }) => ({ projectId, projectRootPath, projectKind })) }) },
   };
   return {
     server,
     workspaces,
+    workspaceListings,
     respondToPermission,
     appended,
-    agentCreated: (id: string, cwd: string) => (on.get("agent.created") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null } }, { paseo }),
+    agentCreated: (id: string, cwd: string) => (hooks.get("agent.create.after") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null } }, { paseo }),
     // Items join the agent's timeline; the event itself carries an empty timeline, as Paseo's does.
     addToTimeline: (id: string, items: unknown[]) => timelines.set(id, [...(timelines.get(id) ?? []), ...items]),
     turnEnded: (id: string, cwd: string, items: unknown[]) => {
       timelines.set(id, [...(timelines.get(id) ?? []), ...items]);
-      return (on.get("agent.turn_ended") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null }, turnId: null, outcome: { kind: "completed" }, timeline: [] }, { paseo });
+      return (hooks.get("agent.turn.after") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null }, turnId: null, outcome: { kind: "completed" }, timeline: [] }, { paseo });
     },
-    create: (config: Record<string, unknown>, env?: Record<string, string>) => (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: Record<string, any> }>)({ request: { config, ...(env ? { env } : {}) } }, { paseo }),
+    create: (config: Record<string, unknown>, env?: Record<string, string>) => (hooks.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: Record<string, any> }>)({ request: { config, ...(env ? { env } : {}) } }, { paseo }),
     call: (name: string, input: unknown) => (rpc.get(name) as (input: unknown, context: unknown) => Promise<any>)(input, { paseo }),
-    workspaceCreated: (cwd: string) => (on.get("workspace.created") as (event: unknown, context: unknown) => Promise<void>)({ workspace: { id: "ws-1", projectId: "p-1", cwd, name: null, archivedAt: null } }, { paseo }),
-    permission: (request: Record<string, unknown>, cwd = "/tmp", provider = "claude") => (on.get("agent.permission_requested") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id: "agent-1", cwd, provider }, request }, { paseo }),
+    workspaceCreated: (cwd: string) => (hooks.get("workspace.create.after") as (event: unknown, context: unknown) => Promise<void>)({ workspace: { id: "ws-1", projectId: "p-1", cwd, name: null, archivedAt: null } }, { paseo }),
+    permission: (request: Record<string, unknown>, cwd = "/tmp", provider = "claude") => (hooks.get("agent.permission.before") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id: "agent-1", cwd, provider }, request }, { paseo }),
   };
 }
 
@@ -233,6 +237,15 @@ describe("memorise server entry", () => {
     expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1", "r2", "r3"]);
   });
 
+  it("approves reads by the MCP server and tool Paseo names, whatever the provider calls the request", async () => {
+    const fake = start();
+    await fake.permission({ id: "r1", name: "read the memory", mcp: { server: "paseo-memorise", tool: "memory_read" } });
+    await fake.permission({ id: "w1", name: "mcp__paseo-memorise__memory_read", mcp: { server: "paseo-memorise-write", tool: "memory_write" } });
+    await fake.permission({ id: "u1", name: "CodexMcpElicitation", metadata: { serverName: "paseo-memorise" }, mcp: { server: "paseo-memorise", tool: "delete_everything" } });
+    await fake.permission({ id: "u2", name: "x", mcp: { server: "memorise", tool: "memory_read" } });
+    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
+  });
+
   it("approves no read where Memorise gives agents no tools: memory off, the project off, or another provider", async () => {
     const read = { id: "r1", name: "mcp__paseo-memorise__memory_read" };
     const off = start({ ...defaults, enabled: false });
@@ -247,6 +260,16 @@ describe("memorise server entry", () => {
     expect(fake.respondToPermission).not.toHaveBeenCalled();
     await fake.call("memory.repo-prefs.set", { repoKey: "github.com/acme/api", prefs: { enabled: true, includeGlobal: true, capture: "default", autoApprove: false } });
     await fake.permission(read, cwd);
+    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
+  });
+
+  it("logs why a permission request's project is unknown, and still decides as for a project with memory on", async () => {
+    const fake = start();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const gone = join(tempDir("plugin-gone-"), "missing");
+    await fake.permission({ id: "r1", name: "mcp__paseo-memorise__memory_read" }, gone);
+    expect(errors.mock.calls.flat().join("\n")).toContain(`[memorise] project of ${gone} unknown for a permission request`);
+    errors.mockRestore();
     expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
   });
 
@@ -270,11 +293,14 @@ describe("memorise server entry", () => {
     expect(Object.keys(config.mcpServers)).toEqual(["paseo-memorise", "paseo-memorise-write"]);
     // A workspace's project folder outside git is a project root, so an agent in a subfolder gets the
     // same memories.
-    fake.workspaces.push({ projectRootPath: plain, projectKind: "non_git" });
+    fake.workspaces.push({ projectRootPath: tempDir("plugin-other-"), projectKind: "non_git", projectId: "p-0" }, { projectRootPath: plain, projectKind: "non_git" });
+    const listings = fake.workspaceListings.count;
     await fake.workspaceCreated(plain);
     const sub = join(plain, "drafts");
     await mkdir(sub);
     await vi.waitFor(async () => expect((await fake.create({ provider: "claude", cwd: sub })).config.systemPrompt).toContain("notes: Drafts live in drafts/."));
+    // Only the new workspace's project is read; Paseo's workspaces are not listed again.
+    expect(fake.workspaceListings.count).toBe(listings);
     await expect(fake.call("memory.save", { where: { directory: plain }, scope: "global", type: "howto", subject: "x", body: "token: ghp_abcdefghijklmnopqrstuvwxyz0123456789" })).rejects.toThrow(/GitHub token/);
   });
 
@@ -287,6 +313,31 @@ describe("memorise server entry", () => {
     const { config } = await fake.create({ provider: "codex", cwd, systemPrompt: "Own.", mcpServers: other });
     expect(config.systemPrompt).toMatch(/Memory problem: memory could not be loaded \(Error: settings store offline\)/);
     expect(Object.keys(config.mcpServers)).toEqual(["excalidraw"]);
+  });
+
+  it("leaves no timers running when the plugin fails to start", async () => {
+    const created = new Set<unknown>();
+    const setSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+      const id = originalSetInterval(...args);
+      created.add(id);
+      return id;
+    }) as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((id: Parameters<typeof clearInterval>[0]) => {
+      created.delete(id);
+      originalClearInterval(id);
+    }) as typeof clearInterval);
+    try {
+      const fake = fakeServer(defaults, async () => {
+        throw new Error("settings store offline");
+      });
+      const stop = contributeMemory(fake.server, async () => root);
+      await stop();
+      expect(created.size).toBe(0);
+    } finally {
+      for (const id of created) originalClearInterval(id as Parameters<typeof clearInterval>[0]);
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 
   it("restores a retired memory through the app", async () => {

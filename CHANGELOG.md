@@ -2,7 +2,24 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
-## [Unreleased]
+## [0.19.0] - 2026-12-10
+### Added
+
+- On Paseo 0.20.3 and later, the end of an agent's chat says how many memory suggestions wait for review in its project, with a Review button that opens them in Memorise. It shows only with "Show Memorise in agent chats" on, and only when suggestions wait. Older apps show nothing new.
+
+### Changed
+
+- Built against the Paseo 0.20.3 plugin SDK, using its renamed lifecycle hooks; Paseo 0.20.2 is still the minimum.
+- "Read memories without asking" and the memory receipt identify a memory tool by the MCP server and tool Paseo 0.20.3 names, and fall back to reading the tool's name on older hosts.
+- A new workspace records only its own project's root, instead of reading every open workspace.
+- `audit.jsonl` keeps its newest lines, up to 1 MiB, once it passes 2 MiB. `inbox-rejected/` keeps the newest 50 rejected files.
+
+### Fixed
+
+- A plugin that fails to start no longer leaves its hourly timers running.
+- Unloading the plugin now waits for a running capture, clean-up or project scan and its state write, and starts no new one.
+- Capture state is saved through a temporary file of its own, so two writers cannot overwrite each other's.
+- A permission request whose project cannot be read is logged instead of passing silently.
 
 ## [0.18.0] - 2026-12-09
 

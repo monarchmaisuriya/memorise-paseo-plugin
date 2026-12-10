@@ -40,7 +40,7 @@ Paseo clones the repository and runs the manifest's `build` command, `npm ci --o
 To install a specific release instead of the latest commit, name its tag:
 
 ```bash
-paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.18.0
+paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.19.0
 ```
 
 Move an existing install to another release with `paseo plugin update memorise --ref <tag>`. Releases and their changes are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -179,7 +179,7 @@ Everything is stored as files on the daemon host, under `plugin-data/memorise/` 
 | `global/<id>.md` | Global memories |
 | `proposals/` | Proposals waiting for review, and the hashes of rejected ones |
 | `repo-prefs.json` | Per-repository switches (memory on/off, include global, capture) |
-| `audit.jsonl` | Every tool call: time, repository, provider, tool, memory id (never the text) |
+| `audit.jsonl` | Every tool call: time, repository, provider, tool, memory id (never the text); above 2 MiB only the newest lines, up to 1 MiB, are kept |
 | `usage.jsonl` | How often each memory was shown, read, and found (ids only) |
 | `feedback.json` | Versioned local user votes: fact ID, project/global scope, project key, vote and timestamp only; at most 5,000 newest votes, written atomically with private file permissions |
 | `index.sqlite` | Full-text search index; a cache rebuilt from the Markdown files |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardHeading, cardSuggestions, decideEach, oneLine, reviewedCount, reviewedText, sameIds } from "./proposals-view";
+import { cardHeading, cardSuggestions, decideEach, oneLine, reviewedCount, reviewedText, sameIds, waitingFooterText } from "./proposals-view";
 
 const waiting = (id: string, agentId: string | null) => ({ id, source: { agentId } });
 
@@ -123,5 +123,14 @@ describe("decideEach", () => {
     );
     expect(done).toEqual(["c"]);
     expect(failed).toEqual(["No suggestion with id a", "No suggestion with id b"]);
+  });
+});
+
+describe("chat footer", () => {
+  it("names how many suggestions wait, and shows nothing when none do or the count is unknown", () => {
+    expect(waitingFooterText(1)).toBe("1 memory suggestion waiting");
+    expect(waitingFooterText(3)).toBe("3 memory suggestions waiting");
+    expect(waitingFooterText(0)).toBeNull();
+    expect(waitingFooterText(undefined)).toBeNull();
   });
 });

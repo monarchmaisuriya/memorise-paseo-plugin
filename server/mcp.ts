@@ -1,4 +1,5 @@
-import { appendFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { appendFile, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -12,13 +13,25 @@ import type { ProjectKeys } from "./project-keys";
 import { assertNoSecret } from "./secrets";
 import type { SearchIndex } from "./search-index";
 import { FactNotFoundError, type MemoryStore } from "./store";
-import type { UsageLog } from "./usage";
+import { COMPACT_AT_BYTES, type UsageLog } from "./usage";
 import { hasEnded, isVisibleToAgents, orderForAgents } from "./visibility";
 import { PathMatcher } from "./work-files";
 
 // Distinctive names: read requests are approved by server name, so a user's own server must not share it.
 export const READ_SERVER = "paseo-memorise";
 export const WRITE_SERVER = "paseo-memorise-write";
+
+// The MCP server and tool a permission request or tool call names; `tool` is null when only the
+// server is named. Paseo 0.20.3 sends the identity as `mcp`; older hosts only name the call, as
+// Claude's `mcp__<server>__<tool>` or Codex's elicitation with `metadata.serverName`.
+export function mcpToolOf(call: { name: string; mcp?: { server: string; tool: string }; metadata?: unknown }): { server: string; tool: string | null } | null {
+  if (call.mcp) return { server: call.mcp.server, tool: call.mcp.tool };
+  const claude = /^mcp__(.+)__(.+)$/.exec(call.name);
+  if (claude) return { server: claude[1], tool: claude[2] };
+  const serverName = Reflect.get(Object(call.metadata), "serverName");
+  if (call.name === "CodexMcpElicitation" && typeof serverName === "string") return { server: serverName, tool: null };
+  return null;
+}
 const READ_PATH = "/mcp/read";
 const WRITE_PATH = "/mcp/write";
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -42,6 +55,8 @@ export interface MemoryMcpOptions {
   includeGlobal(repoKey: string): Promise<boolean>;
   // The types an agent may choose for a new memory: the built-in ones plus the user's own.
   types(): Promise<string[]>;
+  // Above this size audit.jsonl keeps only its newest lines, up to half of it.
+  auditMaxBytes?: number;
 }
 
 export function mcpServerEntries(port: number, token: string) {
@@ -89,6 +104,7 @@ const citationInput = z
 export class MemoryMcp {
   private readonly writeTimes = new Map<string, number[]>();
   private readonly auditPath: string;
+  private auditQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: MemoryMcpOptions) {
     this.auditPath = join(options.store.root, "audit.jsonl");
@@ -104,7 +120,28 @@ export class MemoryMcp {
 
   private async audit(scope: AgentScope, tool: string, id: string | null, outcome: string): Promise<void> {
     const line = JSON.stringify({ time: new Date().toISOString(), repoKey: scope.repoKey, provider: scope.provider, tool, id, outcome });
-    await appendFile(this.auditPath, `${line}\n`, { mode: 0o600 }).catch((error: unknown) => console.error(`[memorise] audit write failed: ${String(error)}`));
+    const write = this.auditQueue.then(async () => {
+      await appendFile(this.auditPath, `${line}\n`, { mode: 0o600 });
+      const limit = this.options.auditMaxBytes ?? COMPACT_AT_BYTES;
+      if ((await stat(this.auditPath)).size > limit) await this.trimAudit(limit / 2);
+    });
+    this.auditQueue = write.catch(() => undefined);
+    await write.catch((error: unknown) => console.error(`[memorise] audit write failed: ${String(error)}`));
+  }
+
+  // Keeps the newest whole lines that fit in `keepBytes`.
+  private async trimAudit(keepBytes: number): Promise<void> {
+    const lines = (await readFile(this.auditPath, "utf8")).split("\n").filter((line) => line !== "");
+    const kept: string[] = [];
+    let size = 0;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      size += Buffer.byteLength(lines[i]) + 1;
+      if (size > keepBytes) break;
+      kept.unshift(lines[i]);
+    }
+    const temp = `${this.auditPath}.${randomBytes(4).toString("hex")}.tmp`;
+    await writeFile(temp, kept.map((line) => `${line}\n`).join(""), { mode: 0o600 });
+    await rename(temp, this.auditPath);
   }
 
   private tool<Args>(scope: AgentScope, name: string, run: (args: Args) => Promise<{ result: string; id: string | null }>) {

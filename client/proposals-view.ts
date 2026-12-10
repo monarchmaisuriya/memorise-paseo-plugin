@@ -51,3 +51,9 @@ export async function decideEach(ids: readonly string[], decide: (id: string) =>
   }
   return failed;
 }
+
+// The chat footer's line: how many suggestions wait for this chat's project, or null for none.
+export function waitingFooterText(waiting: number | undefined): string | null {
+  if (!waiting || waiting <= 0) return null;
+  return `${waiting} memory ${waiting === 1 ? "suggestion" : "suggestions"} waiting`;
+}

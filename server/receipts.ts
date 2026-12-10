@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type MemoryUse, memoryUseSchema, type Receipt, receiptSchema } from "../shared/memory";
+import { mcpToolOf, READ_SERVER, WRITE_SERVER } from "./mcp";
 import type { AgentTimelineItem } from "./paseo-types";
 import type { TimelineCursor } from "./timeline";
 
@@ -11,8 +12,9 @@ const TOOL = /(?:^|[^a-z])memory_(search|read|write|update|retire)(?![a-z_])/;
 const SERVER = /paseo-memorise/;
 const GROUP: Record<string, keyof MemoryUse> = { read: "opened", search: "searched", write: "saved", update: "saved", retire: "archived" };
 
-// How a turn used the memory tools. A call is recognised by its name or by the tool and server its
-// detail names, never by other text (a shell command that mentions memory_read is not a call).
+// How a turn used the memory tools. A call is recognised by the MCP server and tool Paseo names (see
+// mcpToolOf), or else by its name or by the tool and server its detail names, never by other text
+// (a shell command that mentions memory_read is not a call).
 // Providers name the same call differently ("mcp__paseo-memorise__memory_read",
 // "paseo-memorise.memory_read", or only the server), so all of these are read. Failed and
 // canceled calls do not count.
@@ -20,6 +22,15 @@ export function memoryToolUse(items: readonly AgentTimelineItem[]): MemoryUse {
   const use = { ...NO_USE };
   for (const item of items) {
     if (item.type !== "tool_call" || item.status === "failed" || item.status === "canceled") continue;
+    // Only the structured identity is trusted here; names keep the wider matching below.
+    const identity = item.mcp ? mcpToolOf(item) : null;
+    if (identity) {
+      if (identity.server !== READ_SERVER && identity.server !== WRITE_SERVER) continue;
+      const known = identity.tool ? /^memory_(search|read|write|update|retire)$/.exec(identity.tool)?.[1] : undefined;
+      if (known) use[GROUP[known]] += 1;
+      else use.other += 1;
+      continue;
+    }
     const detail = (item.detail ?? {}) as Record<string, unknown>;
     const names = [item.name, detail.tool, detail.server, detail.name].filter((value): value is string => typeof value === "string");
     const tool = names.map((name) => TOOL.exec(name)?.[1]).find((match) => match !== undefined);

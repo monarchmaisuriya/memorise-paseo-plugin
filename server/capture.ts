@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginHookAgent } from "@getpaseo/plugin/server";
@@ -75,6 +75,10 @@ export class Capture {
   // The last automatic scan problem logged per repo, so an hourly sweep does not repeat it.
   private readonly autoScanProblems = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
+  // The startup sweep and every started capture, tidy and scan, so stop() can wait for them.
+  private sweep: Promise<unknown> = Promise.resolve();
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private closed = false;
 
   constructor(private readonly deps: CaptureDeps) {
     this.statePath = join(deps.root, "capture-state.json");
@@ -87,11 +91,12 @@ export class Capture {
   // Paseo hands the plugin one API object for its whole life; timers reuse the latest one seen. The
   // first time, workers left behind by an earlier run of the plugin (a reload mid-run) are removed.
   remember(paseo: PaseoApi): void {
+    if (this.closed) return;
     this.paseo = paseo;
     if (this.swept) return;
     this.swept = true;
     // Leftover workers go first: removing them must not remove a worker a scan just started.
-    void this.sweepLeftoverWorkers(paseo)
+    this.sweep = this.sweepLeftoverWorkers(paseo)
       .catch((error: unknown) => console.error(`[memorise] could not remove leftover workers: ${String(error)}`))
       .then(() => this.sweepProjects())
       .then(() => this.sweepTidy())
@@ -161,7 +166,8 @@ export class Capture {
 
   private async writeState(state: CaptureState): Promise<void> {
     await mkdir(this.deps.root, { recursive: true, mode: 0o700 });
-    const temp = `${this.statePath}.tmp`;
+    // A unique name, so a second writer (a reloaded plugin still finishing) never renames ours away.
+    const temp = `${this.statePath}.${randomBytes(4).toString("hex")}.tmp`;
     await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
     await rename(temp, this.statePath);
   }
@@ -179,10 +185,10 @@ export class Capture {
 
   async onTurnEnded(agent: PluginHookAgent, paseo: PaseoApi): Promise<void> {
     this.remember(paseo);
-    if (this.isWorker(agent.id, agent.cwd) || !supportedProvider(agent.provider)) return;
+    if (this.closed || this.isWorker(agent.id, agent.cwd) || !supportedProvider(agent.provider)) return;
     const values = await this.deps.settings();
     const repoKey = await this.deps.keys.keyOf(agent.cwd).catch(() => null);
-    if (!repoKey || !(await this.captureOn(values, repoKey))) return;
+    if (this.closed || !repoKey || !(await this.captureOn(values, repoKey))) return;
     clearTimeout(this.timers.get(agent.id));
     this.timers.set(
       agent.id,
@@ -227,7 +233,7 @@ export class Capture {
   // Records a started run's outcome for the inbox, and passes the outcome on.
   private track<T>(repoKey: string, kind: RunStatus["kind"], run: Promise<T>, done: (result: T) => string): Promise<T> {
     this.lastRuns.set(repoKey, { kind, state: "running", message: "", at: new Date().toISOString() });
-    return run.then(
+    return this.hold(run).then(
       (result) => {
         this.lastRuns.set(repoKey, { kind, state: "done", message: done(result), at: new Date().toISOString() });
         return result;
@@ -237,6 +243,20 @@ export class Capture {
         throw error;
       },
     );
+  }
+
+  // Keeps a started run until it settles, so stop() waits for it.
+  private hold<T>(run: Promise<T>): Promise<T> {
+    this.inFlight.add(run);
+    void run.then(
+      () => this.inFlight.delete(run),
+      () => this.inFlight.delete(run),
+    );
+    return run;
+  }
+
+  private refuseWhenClosed(): void {
+    if (this.closed) throw new Error("Memorise is stopping; try again after it reloads");
   }
 
   // Takes one run from today's allowance for a run the user or the weekly tidy started; throws when
@@ -250,6 +270,7 @@ export class Capture {
   // Uses the tidy provider and model, and counts against the daily limit. Checks that can fail at
   // once (no Paseo, no files, the daily limit) throw here; `done` settles when the worker finishes.
   async startScan(repoKey: string, cwd: string, mode: ScanMode): Promise<{ done: Promise<{ pending: number; autoSaved: number }> }> {
+    this.refuseWhenClosed();
     if (this.scanning.has(repoKey)) throw new Error("Suggestions from this project's files are already being made");
     if (isWorkerCwd(this.deps.root, cwd)) throw new Error("The plugin's own worker folders are never scanned");
     this.scanning.add(repoKey);
@@ -334,9 +355,13 @@ export class Capture {
   }
 
   // One capture pass for one agent. Returns how many proposals it added.
-  async captureNow(agent: PluginHookAgent): Promise<number> {
+  captureNow(agent: PluginHookAgent): Promise<number> {
     const paseo = this.paseo;
-    if (!paseo || this.running.has(agent.id)) return 0;
+    if (this.closed || !paseo || this.running.has(agent.id)) return Promise.resolve(0);
+    return this.hold(this.runCapture(agent, paseo));
+  }
+
+  private async runCapture(agent: PluginHookAgent, paseo: PaseoApi): Promise<number> {
     this.running.add(agent.id);
     try {
       const values = await this.deps.settings();
@@ -429,6 +454,7 @@ export class Capture {
   // added. One pass per repo at a time; the attempt counts against the daily limit and, once the
   // limit allows it, is recorded before it runs. Checks that can fail at once throw here.
   async startTidy(repoKey: string, cwd: string | null): Promise<{ done: Promise<number> }> {
+    this.refuseWhenClosed();
     if (this.tidying.has(repoKey)) throw new Error("A clean-up of this project is already running");
     // Marked before the first await, so a second call can never slip in between.
     this.tidying.add(repoKey);
@@ -500,6 +526,7 @@ export class Capture {
     if (!this.tidyRepoKeys || !(await this.deps.settings()).tidyWeekly) return;
     const state = await this.readState();
     for (const repoKey of await this.tidyRepoKeys()) {
+      if (this.closed) return;
       const last = state.tidiedAt[repoKey];
       if (last && Date.now() - Date.parse(last) < TIDY_INTERVAL_MS) continue;
       // A repo with fewer than 2 memories is not a failure; it waits until it has some.
@@ -519,6 +546,7 @@ export class Capture {
   // until they change; this never rejects. Returns whether a scan ran and finished.
   scanIfDue(repoKey: string, folder: string): Promise<boolean> {
     const next = this.autoScans.then(async () => {
+      if (this.closed) return false;
       const values = await this.deps.settings();
       if (values.projectAutoScan === "off" || this.scanning.has(repoKey) || isWorkerCwd(this.deps.root, folder)) return false;
       const prefs = await this.deps.repoPrefs.get(repoKey);
@@ -567,11 +595,15 @@ export class Capture {
     }, 60 * MINUTE_MS);
   }
 
-  stop(): void {
+  // Refuses new runs, then waits for the started ones and their state writes.
+  async stop(): Promise<void> {
+    this.closed = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     if (this.tidyTimer) clearInterval(this.tidyTimer);
     if (this.projectScanTimer) clearInterval(this.projectScanTimer);
+    await Promise.allSettled([this.sweep, this.autoScans, ...this.inFlight]);
+    await this.queue;
   }
 }
 

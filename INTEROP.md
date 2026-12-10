@@ -71,7 +71,7 @@ Memorise reads the inbox on start and every 2 minutes.
 
 **Repeats are ignored:** a suggestion already waiting, or one the user rejected before, is not filed again.
 
-**Invalid files** are moved to `inbox-rejected/` with the reason, and logged. A file is invalid when:
+**Invalid files** are moved to `inbox-rejected/` with the reason, and logged; only the newest 50 are kept there. A file is invalid when:
 - it does not match the schema above;
 - its target is not an active memory of that project;
 - it is larger than 16 KB;

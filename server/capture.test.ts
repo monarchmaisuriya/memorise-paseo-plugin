@@ -146,10 +146,10 @@ describe("capture", () => {
     cwd = await repo();
     agent = { id: "agent-1", workspaceId: "ws-a", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata: {} };
   });
-  afterEach(() => {
+  afterEach(async () => {
     cleanup.failProposalRemoval = false;
     cleanup.failReviewWrite = false;
-    capture.stop();
+    await capture.stop();
     vi.useRealTimers();
   });
 
@@ -164,6 +164,33 @@ describe("capture", () => {
     expect(fake.created[0].prompt).toContain("Final result verified.");
     expect(fake.created[0].prompt).toContain("history may be omitted");
     expect((await proposals.list(REPO))[0].evidence?.[0]).toMatchObject({ kind: "session", partial: true, start: 1, end: 1207 });
+  });
+
+  it("stops by refusing new runs and waiting for the capture already running", async () => {
+    const fake = fakePaseo(conversation(3), reply, [], 300);
+    capture.remember(fake.paseo);
+    let finished = false;
+    const running = capture.captureNow(agent).then((count) => {
+      finished = true;
+      return count;
+    });
+    await vi.waitFor(() => expect(fake.created).toHaveLength(1));
+    await capture.stop();
+    expect(finished).toBe(true);
+    expect(await running).toBe(1);
+    expect(await capture.captureNow({ ...agent, id: "agent-2" })).toBe(0);
+    await expect(capture.startTidy(REPO, null)).rejects.toThrow(/stopping/);
+    await expect(capture.startScan(REPO, cwd, "create")).rejects.toThrow(/stopping/);
+    expect(fake.created).toHaveLength(1);
+  });
+
+  it("saves its state through a temporary file of its own, whatever sits at another writer's temporary name", async () => {
+    // A directory where a fixed temporary name would point makes a shared name fail every write.
+    await mkdir(join(root, "capture-state.json.tmp"), { recursive: true });
+    const fake = fakePaseo(conversation(3), reply);
+    capture.remember(fake.paseo);
+    expect(await capture.captureNow(agent)).toBe(1);
+    expect(JSON.parse(await readFile(join(root, "capture-state.json"), "utf8")).agents[agent.id]).toMatchObject({ epoch: "e1" });
   });
 
   it("scans a project and proposes new memories marked as from the project", async () => {
@@ -805,7 +832,7 @@ describe("tidy limits", () => {
     await expect(capture.startTidy(other, null)).rejects.toThrow(/background runs are used up/);
     const state = JSON.parse(await readFile(join(root, "capture-state.json"), "utf8"));
     expect(Object.keys(state.tidiedAt)).toEqual([REPO]);
-    capture.stop();
+    await capture.stop();
   });
 });
 
