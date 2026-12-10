@@ -40,7 +40,7 @@ Paseo clones the repository and runs the manifest's `build` command, `npm ci --o
 To install a specific release instead of the latest commit, name its tag:
 
 ```bash
-paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.19.2
+paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.19.3
 ```
 
 Move an existing install to another release with `paseo plugin update memorise --ref <tag>`. Releases and their changes are listed in [CHANGELOG.md](CHANGELOG.md).

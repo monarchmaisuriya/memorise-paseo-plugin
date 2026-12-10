@@ -2,6 +2,11 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.19.3] - 2026-12-10
+
+- The footer leaves 12 px above it. The memory receipt in the chat is drawn as a step-style row with the Memorise icon.
+- Chat footer lines now share one layout with Paseo's own step rows: space above, so they never run into the row before them, the same left inset, an icon, muted text and no card.
+
 ## [0.19.2] - 2026-12-10
 
 - The chat footer looks like Paseo's own step rows: the Memorise icon, muted text and the same left inset, with no filled card.
