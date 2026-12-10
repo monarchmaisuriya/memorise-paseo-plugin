@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardHeading, cardSuggestions, decideEach, oneLine, reviewedCount, reviewedText, sameIds, waitingFooterText } from "./proposals-view";
+import { cardHeading, cardSuggestions, decideEach, oneLine, reviewedCount, reviewedText, sameIds, waitingFooter } from "./proposals-view";
 
 const waiting = (id: string, agentId: string | null) => ({ id, source: { agentId } });
 
@@ -127,11 +127,23 @@ describe("decideEach", () => {
 });
 
 describe("chat footer", () => {
+  const made = (id: string, agentId: string | null, created: string) => ({ id, source: { agentId }, created });
+  const backlog = [made("a", "agent-1", "2026-12-10T06:00:00.000Z"), made("b", "agent-2", "2026-12-10T06:01:00.000Z"), made("c", "agent-2", "2026-12-10T06:05:00.000Z"), made("d", null, "2026-12-10T06:09:00.000Z")];
+  const idle = (agentId: string, dismissedAt: string | null = null) => ({ agentId, running: false, dismissedAt });
+
   it("counts only the suggestions this chat made, and shows nothing when none wait or the list is unknown", () => {
-    const backlog = [waiting("a", "agent-1"), waiting("b", "agent-2"), waiting("c", "agent-2"), waiting("d", null)];
-    expect(waitingFooterText(backlog, "agent-1")).toBe("1 memory suggestion from this chat waiting");
-    expect(waitingFooterText(backlog, "agent-2")).toBe("2 memory suggestions from this chat waiting");
-    expect(waitingFooterText(backlog, "agent-3")).toBeNull();
-    expect(waitingFooterText(undefined, "agent-1")).toBeNull();
+    expect(waitingFooter(backlog, idle("agent-1"))?.text).toBe("1 memory suggestion from this chat waiting");
+    expect(waitingFooter(backlog, idle("agent-2"))).toEqual({ text: "2 memory suggestions from this chat waiting", newest: "2026-12-10T06:05:00.000Z" });
+    expect(waitingFooter(backlog, idle("agent-3"))).toBeNull();
+    expect(waitingFooter(undefined, idle("agent-1"))).toBeNull();
+  });
+
+  it("shows nothing while the chat's turn is running", () => {
+    expect(waitingFooter(backlog, { agentId: "agent-2", running: true, dismissedAt: null })).toBeNull();
+  });
+
+  it("stays dismissed until the chat makes a newer suggestion", () => {
+    expect(waitingFooter(backlog, idle("agent-2", "2026-12-10T06:05:00.000Z"))).toBeNull();
+    expect(waitingFooter([...backlog, made("e", "agent-2", "2026-12-10T06:20:00.000Z")], idle("agent-2", "2026-12-10T06:05:00.000Z"))?.text).toBe("3 memory suggestions from this chat waiting");
   });
 });
