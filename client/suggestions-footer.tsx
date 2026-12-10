@@ -7,8 +7,8 @@ import { onMemoryChanged } from "./memory-events";
 import { Button, useStyles } from "./panel-ui";
 import { waitingFooterText } from "./proposals-view";
 
-// At the end of a chat: how many suggestions wait for review in the chat's project, with a way to
-// open them. Nothing when none wait, the project is unknown, or Memorise is hidden from chats.
+// At the end of a chat: how many of this chat's own suggestions wait for review, with a way to open
+// them. Nothing when none wait, the project is unknown, or Memorise is hidden from chats.
 export function SuggestionsFooter({ agentId, theme, layout, openScreen }: PluginChatFooterItemProps) {
   const styles = useStyles(theme, layout.compact);
   const settings = useSettings(memorySettings);
@@ -21,11 +21,14 @@ export function SuggestionsFooter({ agentId, theme, layout, openScreen }: Plugin
   const query = useQuery({ queryKey: ["memorise-proposals", where], queryFn: () => list({ where }), enabled: shown && cwd !== null });
   useEffect(() => onMemoryChanged(() => void queryClient.invalidateQueries({ queryKey: ["memorise-proposals"] })), [queryClient]);
   const repoKey = query.data?.repoKey ?? null;
-  const text = waitingFooterText(query.data?.proposals.length);
+  const text = waitingFooterText(query.data?.proposals, agentId);
   if (!shown || !repoKey || !text) return null;
+  // Its own bordered line with space above, so it never runs into Paseo's turn status drawn just after it.
   return (
-    <View style={[styles.row, { paddingVertical: 4 }]}>
-      <Text style={[styles.muted, { flexShrink: 1 }]}>Memorise · {text}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, marginBottom: 4, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
+      <Text style={[styles.muted, { flex: 1 }]} numberOfLines={1}>
+        Memorise · {text}
+      </Text>
       <Button label="Review" accessibilityLabel={`Review ${text} in Memorise`} styles={styles} onPress={() => openScreen({ screenId: "manager", params: { repo: repoKey } })} />
     </View>
   );

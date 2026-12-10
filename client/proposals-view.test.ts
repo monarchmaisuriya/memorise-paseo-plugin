@@ -127,10 +127,11 @@ describe("decideEach", () => {
 });
 
 describe("chat footer", () => {
-  it("names how many suggestions wait, and shows nothing when none do or the count is unknown", () => {
-    expect(waitingFooterText(1)).toBe("1 memory suggestion waiting");
-    expect(waitingFooterText(3)).toBe("3 memory suggestions waiting");
-    expect(waitingFooterText(0)).toBeNull();
-    expect(waitingFooterText(undefined)).toBeNull();
+  it("counts only the suggestions this chat made, and shows nothing when none wait or the list is unknown", () => {
+    const backlog = [waiting("a", "agent-1"), waiting("b", "agent-2"), waiting("c", "agent-2"), waiting("d", null)];
+    expect(waitingFooterText(backlog, "agent-1")).toBe("1 memory suggestion from this chat waiting");
+    expect(waitingFooterText(backlog, "agent-2")).toBe("2 memory suggestions from this chat waiting");
+    expect(waitingFooterText(backlog, "agent-3")).toBeNull();
+    expect(waitingFooterText(undefined, "agent-1")).toBeNull();
   });
 });
