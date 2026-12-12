@@ -10,6 +10,9 @@ export const agentScopeSchema = z.object({
   repoKey: repoKeySchema.nullable(),
   cwd: z.string().min(1),
   provider: z.string().min(1),
+  // A random id the create hook also stores on the agent's metadata, so a tool call can be traced to
+  // the agent that made it once Paseo opens that agent. Tokens made before 0.21.0 have none.
+  agentTag: z.string().min(1).optional(),
 });
 export type AgentScope = z.infer<typeof agentScopeSchema>;
 

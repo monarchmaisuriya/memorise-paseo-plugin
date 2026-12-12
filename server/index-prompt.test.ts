@@ -57,6 +57,20 @@ describe("memory section", () => {
     expect(buildMemorySection({ ...base, toolsAvailable: false, facts: [] }).text).not.toContain("arguments:");
   });
 
+  it("names only the memory tools the provider does not block, and no tool when all are blocked", () => {
+    const full = buildMemorySection({ ...base, facts: [] }).text;
+    expect(buildMemorySection({ ...base, blockedTools: [], facts: [] }).text).toBe(full);
+    const readOnly = buildMemorySection({ ...base, blockedTools: ["memory_write", "memory_update", "memory_retire"], facts: [] }).text;
+    expect(readOnly).toContain("memory_search and memory_read (MCP server paseo-memorise).");
+    expect(readOnly).not.toMatch(/memory_write|memory_update|memory_retire|paseo-memorise-write/);
+    const noRead = buildMemorySection({ ...base, blockedTools: ["memory_read", "memory_search"], facts: Array.from({ length: 3 }, (_, i) => fact({ subject: `s${i}`, activation: "title" })), maxLines: 1 }).text;
+    expect(noRead).not.toMatch(/memory_read|memory_search/);
+    expect(noRead).toContain("(title only)");
+    expect(noRead).toContain("2 more not shown here.");
+    const none = buildMemorySection({ ...base, blockedTools: ["memory_search", "memory_read", "memory_write", "memory_update", "memory_retire"], facts: [] }).text;
+    expect(none).toBe(buildMemorySection({ ...base, toolsAvailable: false, facts: [] }).text);
+  });
+
   it("is added once even when a parent prompt already carries one", () => {
     const parent = withMemorySection("Be brief.", buildMemorySection({ ...base, facts: [fact()] }).text);
     const child = withMemorySection(parent, buildMemorySection({ ...base, facts: [fact()] }).text);

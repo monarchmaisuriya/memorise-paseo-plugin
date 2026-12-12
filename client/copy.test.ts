@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVATION, count, errorText, KIND, kindLabel, lengthNote, projectDetail, pluginName, projectName, providerName, receiptText, relativeDate, shortDate, usageText } from "./copy";
+import { ACTIVATION, count, errorText, KIND, kindLabel, lengthNote, projectDetail, pluginName, projectName, providerName, receiptText, relativeDate, shortDate, toolPolicyText, usageText } from "./copy";
 
 // An RPC error as Paseo's client builds it: the handler's text, then requestType= and code=.
 function rpcError(text: string, requestType: string, code: string): Error {
@@ -116,5 +116,12 @@ describe("length notes", () => {
     expect(lengthNote(30, 80, "title")).toBeNull();
     expect(lengthNote(70, 80, "title")).toEqual({ text: "10 characters left", tone: "muted" });
     expect(lengthNote(81, 80, "title")).toEqual({ text: "1 character too many", tone: "danger" });
+  });
+});
+
+describe("tool policy line", () => {
+  it("names the provider and the memory tools its Paseo tool policy blocks", () => {
+    expect(toolPolicyText({ provider: "codex", tools: ["memory_retire", "memory_write"] })).toBe("Blocked by tool policy for Codex: memory_retire, memory_write");
+    expect(toolPolicyText({ provider: "pi", tools: ["memory_read"] })).toBe("Blocked by tool policy for pi: memory_read");
   });
 });

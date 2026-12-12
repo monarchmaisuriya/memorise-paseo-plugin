@@ -32,6 +32,15 @@ export function mcpToolOf(call: { name: string; mcp?: { server: string; tool: st
   if (call.name === "CodexMcpElicitation" && typeof serverName === "string") return { server: serverName, tool: null };
   return null;
 }
+
+export const MEMORY_TOOLS: readonly string[] = ["memory_search", "memory_read", "memory_write", "memory_update", "memory_retire"];
+// The Memorise tool a name in a provider's Paseo tool policy blocks: its own name, or a name that
+// carries one of its servers and the tool (see mcpToolOf). Null for any other tool.
+export function memoriseToolOf(name: string): string | null {
+  if (MEMORY_TOOLS.includes(name)) return name;
+  const tool = mcpToolOf({ name });
+  return tool?.tool && (tool.server === READ_SERVER || tool.server === WRITE_SERVER) && MEMORY_TOOLS.includes(tool.tool) ? tool.tool : null;
+}
 const READ_PATH = "/mcp/read";
 const WRITE_PATH = "/mcp/write";
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -57,6 +66,10 @@ export interface MemoryMcpOptions {
   types(): Promise<string[]>;
   // Above this size audit.jsonl keeps only its newest lines, up to half of it.
   auditMaxBytes?: number;
+  // The memory tools a provider's Paseo tool policy blocks; those are not served to its agents.
+  blockedTools?(provider: string): readonly string[];
+  // Tells the user an agent saved a memory. Absent: no notice.
+  notifySaved?(scope: AgentScope, fact: Fact): Promise<void>;
 }
 
 export function mcpServerEntries(port: number, token: string) {
@@ -216,10 +229,23 @@ export class MemoryMcp {
     return pinned;
   }
 
+  // A server with only the tools the agent's provider does not block, so a blocked tool is neither
+  // listed nor callable.
+  private serverFor(name: string, scope: AgentScope) {
+    const mcp = new McpServer({ name, version: "0.1.0" });
+    const blocked = new Set(this.options.blockedTools?.(scope.provider) ?? []);
+    const registerTool: McpServer["registerTool"] = (tool, config, callback) => {
+      const registered = mcp.registerTool(tool, config, callback);
+      if (blocked.has(tool)) registered.remove();
+      return registered;
+    };
+    return { mcp, registerTool };
+  }
+
   buildReadServer(scope: AgentScope): McpServer {
     const { store } = this.options;
-    const mcp = new McpServer({ name: READ_SERVER, version: "0.1.0" });
-    mcp.registerTool(
+    const { mcp, registerTool } = this.serverFor(READ_SERVER, scope);
+    registerTool(
       "memory_search",
       {
         description:
@@ -256,7 +282,7 @@ export class MemoryMcp {
         return { result: `${found.map((fact) => describeFact(fact)).join("\n\n")}${cutShort ? `\n\n${cutShort.trim()}` : ""}`, id: null };
       }),
     );
-    mcp.registerTool(
+    registerTool(
       "memory_read",
       { description: "Read one memory in full by its id.", inputSchema: { id: factIdSchema } },
       this.tool(scope, "memory_read", async ({ id }: { id: string }) => {
@@ -276,8 +302,8 @@ export class MemoryMcp {
 
   buildWriteServer(scope: AgentScope, types: readonly string[]): McpServer {
     const { store } = this.options;
-    const mcp = new McpServer({ name: WRITE_SERVER, version: "0.1.0" });
-    mcp.registerTool(
+    const { mcp, registerTool } = this.serverFor(WRITE_SERVER, scope);
+    registerTool(
       "memory_write",
       {
         description:
@@ -306,10 +332,11 @@ export class MemoryMcp {
           source: { by: "agent", provider: scope.provider, ...head },
           citations: await this.pinCitations(scope, args.citations ?? [], head.commit),
         });
+        await this.options.notifySaved?.(scope, created);
         return { result: `Saved memory ${created.id}.`, id: created.id };
       }),
     );
-    mcp.registerTool(
+    registerTool(
       "memory_update",
       {
         description: "Replace a repo memory that is wrong or out of date with a corrected version. The old version is kept as history.",
@@ -333,10 +360,11 @@ export class MemoryMcp {
           ...(args.citations ? { citations: await this.pinCitations(scope, args.citations, head.commit) } : {}),
           source: { by: "agent", provider: scope.provider, ...head },
         });
+        await this.options.notifySaved?.(scope, next);
         return { result: `Saved memory ${next.id}, replacing ${args.id}.`, id: next.id };
       }),
     );
-    mcp.registerTool(
+    registerTool(
       "memory_retire",
       {
         description: "Retire a repo memory that no longer applies. It stops being shown to agents but stays visible to the user.",

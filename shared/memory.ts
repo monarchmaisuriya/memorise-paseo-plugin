@@ -487,6 +487,14 @@ export const tidyMemoryRpc = defineRpc({
   output: z.object({ started: z.literal(true) }),
 });
 
+// The memory tools each provider's Paseo tool policy blocks, as seen at the last agent opened with that
+// provider since the plugin started. Providers that block none are left out.
+export const toolPolicyRpc = defineRpc({
+  name: "memory.tool-policy",
+  input: z.object({}),
+  output: z.object({ blocked: z.array(z.object({ provider: z.string(), tools: z.array(z.string()) })) }),
+});
+
 // Version 2 replaced showMemoryUse (the receipt row only) with showInAgentChats (every row Memorise
 // adds to agent chats), off for everyone on upgrade.
 function migrateMemorySettings(values: unknown, fromVersion: number): Record<string, unknown> {

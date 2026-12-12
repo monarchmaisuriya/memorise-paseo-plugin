@@ -2,6 +2,13 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.21.0] - 2026-12-12
+
+- Memory tools that a provider's Paseo tool policy blocks are no longer offered to that provider's agents: its agents cannot list or call them, and new agents' memory notes no longer mention them. With every memory tool blocked, the notes say the tools are unavailable.
+- Settings > Plugins > Memorise shows "Blocked by tool policy for <provider>: <tools>" under "Read memories without asking" for each provider whose policy blocks memory tools, as seen when Paseo last opened one of its agents.
+- When an agent saves or updates a memory, Paseo shows a notification ("Claude saved “…”"). Tapping it opens that agent. Repeats for the same memory within a minute show once, and none is shown while you are looking at that agent.
+- Memorise's text follows Paseo's font size setting.
+
 ## [0.20.0] - 2026-12-12
 
 - Requires Paseo 0.21.1 or later on the daemon and app, and builds against `@getpaseo/plugin` 0.21.1. Paseo 0.20 daemons and apps no longer load this version; update Paseo first.

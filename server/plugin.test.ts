@@ -26,6 +26,7 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
     handle: (contract: { name: string }, handler: Handler) => rpc.set(contract.name, handler),
     registerProvider: () => undefined,
     registerUsageSource: () => undefined,
+    notifications: { send: async () => ({ status: "sent", notificationId: "n" }) },
   } as unknown as PluginServerContext;
   const workspaces: { workspaceDirectory?: string; projectRootPath: string; projectKind?: string; projectId?: string }[] = [];
   const workspaceListings = { count: 0 };
@@ -64,6 +65,7 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
       return (hooks.get("agent.turn.after") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null }, turnId: null, outcome: { kind: "completed" }, timeline: [] }, { paseo });
     },
     create: (config: Record<string, unknown>, env?: Record<string, string>) => (hooks.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: Record<string, any> }>)({ request: { config, ...(env ? { env } : {}) } }, { paseo }),
+    open: (request: Record<string, unknown>) => (hooks.get("agent.open.before") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { agentId: "agent-1", provider: "claude", cwd: "/tmp", metadata: {}, ...request } }, { paseo }),
     call: (name: string, input: unknown) => (rpc.get(name) as (input: unknown, context: unknown) => Promise<any>)(input, { paseo }),
     workspaceCreated: (cwd: string) => (hooks.get("workspace.create.after") as (event: unknown, context: unknown) => Promise<void>)({ workspace: { id: "ws-1", projectId: "p-1", cwd, name: null, archivedAt: null } }, { paseo }),
     permission: (request: Record<string, unknown>, cwd = "/tmp", provider = "claude") => (hooks.get("agent.permission.before") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id: "agent-1", cwd, provider }, request }, { paseo }),
@@ -219,6 +221,37 @@ describe("memorise server entry", () => {
       await cleanup();
     }
     cleanup = () => undefined;
+  });
+
+  it("keeps the memory tools a provider's Paseo tool policy blocks out of later agents' prompts, and lists them for settings", async () => {
+    const fake = start();
+    const cwd = await repoWithOrigin("git@github.com:acme/api.git");
+    expect(await fake.call("memory.tool-policy", {})).toEqual({ blocked: [] });
+    // An open without capabilities (an older host) changes nothing.
+    expect(await fake.open({ provider: "codex" })).toBeUndefined();
+    expect(await fake.call("memory.tool-policy", {})).toEqual({ blocked: [] });
+    const capabilities = { tools: true, appendSystemPrompt: true, mcpServers: true, disabledTools: ["memory_write", "mcp__paseo-memorise-write__memory_retire", "speak", "mcp__other__memory_read"] };
+    expect(await fake.open({ provider: "codex/gpt-5", capabilities })).toBeUndefined();
+    expect(await fake.call("memory.tool-policy", {})).toEqual({ blocked: [{ provider: "codex", tools: ["memory_retire", "memory_write"] }] });
+    const codex = (await fake.create({ provider: "codex", cwd })).config;
+    expect(codex.systemPrompt).not.toMatch(/memory_write|memory_retire/);
+    expect(codex.systemPrompt).toContain("memory_update (MCP server paseo-memorise-write)");
+    expect(Object.keys(codex.mcpServers).sort()).toEqual(["paseo-memorise", "paseo-memorise-write"]);
+    expect((await fake.create({ provider: "claude", cwd })).config.systemPrompt).toContain("save it with memory_write");
+    // Each open replaces what the provider blocks.
+    await fake.open({ provider: "codex", capabilities: { ...capabilities, disabledTools: [] } });
+    expect(await fake.call("memory.tool-policy", {})).toEqual({ blocked: [] });
+  });
+
+  it("tags each agent it gives memory tools in the agent's metadata, so a save can name the agent", async () => {
+    const fake = start();
+    const cwd = await repoWithOrigin("git@github.com:acme/api.git");
+    const first = await fake.create({ provider: "claude", cwd }) as unknown as { metadata: Record<string, unknown> };
+    const second = await fake.create({ provider: "claude", cwd }) as unknown as { metadata: Record<string, unknown> };
+    expect(first.metadata["memorise.agentTag"]).toEqual(expect.any(String));
+    expect(first.metadata["memorise.agentTag"]).not.toBe(second.metadata["memorise.agentTag"]);
+    const other = await fake.create({ provider: "gemini", cwd }) as unknown as { metadata?: Record<string, unknown> };
+    expect(other.metadata?.["memorise.agentTag"]).toBeUndefined();
   });
 
   it("approves reads for Claude and Codex but never writes", async () => {

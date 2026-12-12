@@ -1,9 +1,11 @@
-import { type PluginSurfaceProps, useSettings } from "@getpaseo/plugin/client";
+import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text } from "react-native";
-import { type MemorySettings, memorySettings, PROVIDERS } from "../shared/memory";
-import { errorText } from "./copy";
+import { type MemorySettings, memorySettings, PROVIDERS, toolPolicyRpc } from "../shared/memory";
+import { errorText, toolPolicyText } from "./copy";
+import { fontSizeOf } from "./panel-ui";
 
 type NumberKey = "memoryMaxChars" | "indexMaxLines" | "expiryDays" | "mcpPort" | "captureIdleMinutes" | "captureMinUserMessages" | "captureMaxPerDay";
 type TextKey = "captureModel" | "captureInstructions" | "captureExclusions" | "tidyModel";
@@ -51,6 +53,8 @@ const PROJECT_AUTO_SCAN_OPTIONS = [
 
 export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(memorySettings);
+  const toolPolicy = useRpc(toolPolicyRpc);
+  const blocked = useQuery({ queryKey: ["memorise", "tool-policy"], queryFn: () => toolPolicy({}) }).data?.blocked ?? [];
   const [drafts, setDrafts] = useState<Partial<Record<DraftKey, string>>>({});
   const [inputError, setInputError] = useState<string | null>(null);
   if (settings.status !== "ready") {
@@ -114,6 +118,11 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
             disabled={settings.saving}
             onValueChange={(autoApproveReads) => save({ ...settings.values, autoApproveReads })}
           />
+          {blocked.map((entry) => (
+            <Text key={entry.provider} style={{ color: theme.colors.foregroundMuted, fontSize: fontSizeOf(theme, "base", 13), paddingHorizontal: 16, paddingVertical: 8 }}>
+              {toolPolicyText(entry)}
+            </Text>
+          ))}
           <SettingsSwitch
             label="Show Memorise in agent chats"
             hint="Adds rows to agents' chats: how many memories each agent was given and how it used them, and a card to review a session's suggestions. The model never sees them. Off: review suggestions in the Suggestions tab."

@@ -327,6 +327,48 @@ describe("memory MCP servers", () => {
   });
 });
 
+describe("tools a provider's Paseo tool policy blocks", () => {
+  it("are neither listed nor callable, for that provider only", async () => {
+    const tokens = new TokenAuthority(randomBytes(32));
+    const root = tempDir("memorise-");
+    const http = await new MemoryMcp({ store: new MemoryStore(root), tokens, search: new SearchIndex(root), usage: new UsageLog(root), keys: new ProjectKeys(root), expiryDays: async () => 60, includeGlobal: async () => true, types: async () => allowedTypes([]), blockedTools: (provider) => (provider === "codex" ? ["memory_write", "memory_read"] : []) }).listen(0);
+    const port = (http.address() as AddressInfo).port;
+    const tools = async (path: string, provider: string) => {
+      const client = new Client({ name: "test", version: "0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${path}`), { requestInit: { headers: { Authorization: `Bearer ${tokens.mint({ repoKey: REPO, cwd: "/tmp", provider })}` } } }));
+      const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
+      const write = await client.callTool({ name: "memory_write", arguments: { type: "gotcha", subject: "s", fact: "f" } }).catch((error: unknown) => ({ isError: true, content: [{ type: "text", text: String(error) }] }));
+      await client.close();
+      return { names, write };
+    };
+    expect((await tools("/mcp/read", "codex")).names).toEqual(["memory_search"]);
+    expect((await tools("/mcp/read", "claude")).names).toEqual(["memory_read", "memory_search"]);
+    const codexWrite = await tools("/mcp/write", "codex");
+    expect(codexWrite.names).toEqual(["memory_retire", "memory_update"]);
+    expect(codexWrite.write.isError).toBe(true);
+    expect(await new MemoryStore(root).list(REPO)).toEqual([]);
+    await new Promise((resolve) => http.close(resolve));
+  });
+});
+
+describe("save notices", () => {
+  it("are asked for after a save or a replacement succeeds, and not after a refused one", async () => {
+    const tokens = new TokenAuthority(randomBytes(32));
+    const root = tempDir("memorise-");
+    const saved: { tag?: string; subject: string; supersedes: string | null }[] = [];
+    const http = await new MemoryMcp({ store: new MemoryStore(root), tokens, search: new SearchIndex(root), usage: new UsageLog(root), keys: new ProjectKeys(root), expiryDays: async () => 60, includeGlobal: async () => true, types: async () => allowedTypes([]), notifySaved: async (scope, fact) => void saved.push({ tag: scope.agentTag, subject: fact.subject, supersedes: fact.supersedes }) }).listen(0);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp/write`), { requestInit: { headers: { Authorization: `Bearer ${tokens.mint({ repoKey: REPO, cwd: "/tmp", provider: "claude", agentTag: "tag-1" })}` } } }));
+    const first = await client.callTool({ name: "memory_write", arguments: { type: "gotcha", subject: "docker", fact: "Start Docker first." } });
+    const id = /Saved memory (\S+)\./.exec((first.content as { text: string }[])[0].text)?.[1];
+    await client.callTool({ name: "memory_update", arguments: { id, fact: "Start Docker Desktop first." } });
+    await client.callTool({ name: "memory_write", arguments: { type: "gotcha", subject: "key", fact: "AKIAIOSFODNN7EXAMPLE" } });
+    expect(saved).toEqual([{ tag: "tag-1", subject: "docker", supersedes: null }, { tag: "tag-1", subject: "docker", supersedes: id }]);
+    await client.close();
+    await new Promise((resolve) => http.close(resolve));
+  });
+});
+
 describe("shutdown", () => {
   it("closes promptly while an agent's client is still connected", async () => {
     const tokens = new TokenAuthority(randomBytes(32));
