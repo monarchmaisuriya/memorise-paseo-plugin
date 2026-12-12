@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.20.0] - 2026-12-12
+
+- Requires Paseo 0.21.1 or later on the daemon and app, and builds against `@getpaseo/plugin` 0.21.1. Paseo 0.20 daemons and apps no longer load this version; update Paseo first.
+
 ## [0.19.5] - 2026-12-10
 
 - The memories-to-review card starts with a monochrome brain icon and puts its fold chevron at the right end, as the plan box at the end of a chat does. Each suggestion's fold mark is a chevron too.
