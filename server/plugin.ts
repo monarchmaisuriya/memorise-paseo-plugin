@@ -38,6 +38,7 @@ import {
   setRepoPrefsRpc,
   setMemoryFeedbackRpc,
   tidyMemoryRpc,
+  toolPolicyRpc,
   typeProblem,
   updateMemoryRpc,
   type Where,
@@ -45,7 +46,7 @@ import {
 import { Capture } from "./capture";
 import { checkCitations } from "./citations";
 import { buildMemorySection, INDEX_MAX_BYTES, withMemorySection, withoutMemorySection } from "./index-prompt";
-import { MemoryMcp, mcpServerEntries, mcpToolOf, READ_SERVER, WRITE_SERVER } from "./mcp";
+import { MemoryMcp, mcpServerEntries, mcpToolOf, memoriseToolOf, READ_SERVER, WRITE_SERVER } from "./mcp";
 import { loadTokenSecret, TokenAuthority } from "./mcp-auth";
 import { ProposalStore } from "./proposals";
 import { memoryToolUse, Receipts } from "./receipts";
@@ -65,6 +66,7 @@ import { markProjectRoot, markProjectRoots, openRepoCheckouts } from "./workspac
 import { isWorkerRequest } from "./workers";
 import { Interop } from "./interop";
 import { MemoryFeedback } from "./feedback";
+import { AGENT_TAG_KEY, SaveNotices } from "./save-notices";
 
 const CITATION_BUDGET_MS = 1_000;
 const PATH_MATCH_BUDGET_MS = 500;
@@ -131,6 +133,17 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
 
   const currentTypes = async () => allowedTypes((await currentSettings()).customTypes);
 
+  // The memory tools each provider's Paseo tool policy blocks, as the last agent opened with that
+  // provider reported. The tool servers leave them out on every call; the prompt section of a new agent
+  // does not name them. Agents are created before they are opened, so the first agent of a provider
+  // after the plugin starts, or after the policy changes, is described the tools as last known.
+  const blockedByProvider = new Map<string, string[]>();
+  const blockedTools = (provider: string): readonly string[] => blockedByProvider.get(supportedProvider(provider) ?? provider) ?? [];
+  const notices = new SaveNotices(server.notifications, async (fact) => {
+    const versions = await (await runtime).store.history(fact.id, fact.repoKey);
+    return versions.at(-1)?.id ?? fact.id;
+  });
+
   const runtime: Promise<Runtime> = (async () => {
     const root = await resolveRoot();
     const store = new MemoryStore(root, async () => (await currentSettings()).memoryMaxChars);
@@ -163,6 +176,9 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       expiryDays: async () => (await currentSettings()).expiryDays,
       includeGlobal: async (repoKey) => (await repoPrefs.get(repoKey)).includeGlobal,
       types: currentTypes,
+      blockedTools,
+      notifySaved: (scope, fact) =>
+        notices.saved(scope, fact).catch((error: unknown) => console.error(`[memorise] could not show the notice for memory ${fact.id}: ${error instanceof Error ? error.message : String(error)}`)),
     });
     const receipts = new Receipts(root);
     let listening: { mcpProblem: string | null; http: Server | null };
@@ -187,7 +203,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
 
   // What a new agent in `cwd` gets, built the same way for the create hook and the preview. `off`
   // when the repo has memory turned off.
-  async function prepareMemory(cwd: string, values: MemorySettings) {
+  async function prepareMemory(cwd: string, values: MemorySettings, provider: string | null = null) {
     const { store, repoPrefs, keys, mcpProblem } = await runtime;
     const problems: string[] = mcpProblem ? [mcpProblem] : [];
     const project = await keys.resolve(cwd).catch((error: unknown) => {
@@ -217,7 +233,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     if (paths.skipped) problems.push("ranking by changed files was cut short (time budget); some memories about those files may be listed lower");
     const visible = ranked.map(({ fact }) => fact);
     const notes = project ? await checkCitations({ cwd, root: project.root }, visible.filter((fact) => fact.scope === "repo"), CITATION_BUDGET_MS) : new Map<string, string>();
-    const section = buildMemorySection({ repoKey, facts: visible, notes, maxLines: values.indexMaxLines, toolsAvailable: mcpProblem === null, problems });
+    const section = buildMemorySection({ repoKey, facts: visible, notes, maxLines: values.indexMaxLines, toolsAvailable: mcpProblem === null, blockedTools: provider ? blockedTools(provider) : [], problems });
     return { off: false as const, repoKey, section, ranked };
   }
 
@@ -273,14 +289,16 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       // plugins' helper workers: they answer from their prompt alone.
       if (isWorkerRequest(root, config.cwd, request.env) || inPluginWorkers(root, config.cwd)) return { ...request, config: stripped };
       await projectRootsKnown(paseo);
-      const prepared = await prepareMemory(config.cwd, values);
+      const prepared = await prepareMemory(config.cwd, values, provider);
       if (prepared.off) return { ...request, config: stripped };
       const { repoKey, section } = prepared;
       if (values.showInAgentChats) rememberListed(resolve(config.cwd), section.shownIds.length);
       await usage.record("shown", section.shownIds).catch((error: unknown) => console.error(`[memorise] usage log write failed: ${String(error)}`));
-      const token = tokens.mint({ repoKey, cwd: config.cwd, provider });
+      const agentTag = notices.newTag();
+      const token = tokens.mint({ repoKey, cwd: config.cwd, provider, agentTag });
       return {
         ...request,
+        metadata: { ...request.metadata, [AGENT_TAG_KEY]: agentTag },
         config: {
           ...stripped,
           systemPrompt: withMemorySection(stripped.systemPrompt, section.text),
@@ -293,6 +311,22 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       return { ...request, config: { ...stripped, systemPrompt: withMemorySection(stripped.systemPrompt, section.text) } };
     }
   });
+
+  // Memorise adds nothing when an agent opens: its tool servers and prompt section are in the config
+  // the create hook saved, for the three providers that take both. The open reports which tools the
+  // provider's Paseo tool policy blocks, kept for later agents and for the tool servers, and lets a
+  // tool call name the agent that made it.
+  server.addHook("agent.open.before", async ({ request }) => {
+    notices.agentOpened(request.agentId, request.metadata[AGENT_TAG_KEY]);
+    const disabled = request.capabilities?.disabledTools;
+    if (disabled === undefined) return;
+    const tools = [...new Set(disabled.flatMap((name) => memoriseToolOf(name) ?? []))].sort();
+    blockedByProvider.set(supportedProvider(request.provider) ?? request.provider, tools);
+  });
+
+  server.addHook("agent.close.after", async ({ agent }) => notices.agentClosed(agent.id));
+
+  server.handle(toolPolicyRpc, async () => ({ blocked: [...blockedByProvider].filter(([, tools]) => tools.length > 0).map(([provider, tools]) => ({ provider, tools })) }));
 
   // Whether an agent of this provider in this folder is given the memory tools now: the conditions
   // the create hook applies. Where it is not, a tool that carries the read server's name did not

@@ -59,6 +59,11 @@ export function providerName(provider: string | null): string {
   return provider ? (PROVIDER_NAME[provider] ?? provider) : "an agent";
 }
 
+// The settings line for a provider whose Paseo tool policy blocks memory tools.
+export function toolPolicyText({ provider, tools }: { provider: string; tools: readonly string[] }): string {
+  return `Blocked by tool policy for ${providerName(provider)}: ${tools.join(", ")}`;
+}
+
 // A plugin id as a name: "contextualise" -> "Contextualise", "my-plugin" -> "My Plugin".
 export function pluginName(id: string): string {
   return id.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
