@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.21.1] - 2026-12-13
+
+- Fixed: agents on OpenAI models (for example through LiteLLM) failed before their first reply with "Invalid schema for function '…memory_write': … is not a 'regex'". The file-pattern check in `memory_write` now uses a pattern that strict regex engines accept. It allows exactly the same file patterns as before.
+
 ## [0.21.0] - 2026-12-12
 
 - Memory tools that a provider's Paseo tool policy blocks are no longer offered to that provider's agents: its agents cannot list or call them, and new agents' memory notes no longer mention them. With every memory tool blocked, the notes say the tools are unavailable.

@@ -89,6 +89,35 @@ describe("memory MCP servers", () => {
     expect(writeTools.sort()).toEqual(["memory_retire", "memory_update", "memory_write"]);
   });
 
+  // Hosts pass each tool's input schema to the model provider, and some providers parse its
+  // patterns with strict regex rules and refuse the whole request if one does not compile.
+  // JavaScript's "v" flag applies the strictest of those rules.
+  it("offers only tool schemas whose patterns compile under strict regex rules", async () => {
+    const auth = bearer({ repoKey: REPO, cwd: "/tmp", provider: "codex" });
+    const patterns: string[] = [];
+    const collect = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "pattern" && typeof value === "string") patterns.push(value);
+        else collect(value);
+      }
+    };
+    for (const server of ["read", "write"] as const) {
+      const { tools } = await (await connect(server, auth)).listTools();
+      for (const tool of tools) collect(tool.inputSchema);
+    }
+    const compilesStrictly = (pattern: string): boolean => {
+      try {
+        new RegExp(pattern, "v");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(patterns.length).toBeGreaterThan(0);
+    expect(patterns.filter((pattern) => !compilesStrictly(pattern))).toEqual([]);
+  });
+
   it("tells agents the argument names and the types they may choose, custom ones included", async () => {
     const auth = bearer({ repoKey: REPO, cwd: "/tmp", provider: "claude" });
     const listed = async () => (await (await connect("write", auth)).listTools()).tools.find((tool) => tool.name === "memory_write");
