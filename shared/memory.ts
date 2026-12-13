@@ -111,7 +111,7 @@ export const pathGlobSchema = z
   .string()
   .min(1)
   .max(200)
-  .regex(/^[A-Za-z0-9_.\-/*?{},[\]]+$/, "A path glob uses letters, digits, / . _ - * ? [ ] { } and ,")
+  .regex(/^[A-Za-z0-9_.\-\/*?\{\},\[\]]+$/, "A path glob uses letters, digits, / . _ - * ? [ ] { } and ,")
   .refine((glob) => !glob.startsWith("/") && !glob.split("/").includes(".."), "A path glob is relative to the repo root, without '..'")
   .refine((glob) => !/\{[^}]*\{/.test(glob) && (glob.match(/\{/g) ?? []).length <= 1, "A path glob may use one {a,b} group at most");
 
