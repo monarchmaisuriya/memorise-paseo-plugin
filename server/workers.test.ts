@@ -194,3 +194,11 @@ it("does no listing for an expired request queued behind another workspace looku
   expect(await queued).toBe("expired");
   expect(fake.list).toHaveBeenCalledTimes(1);
 });
+
+it("finds its worker workspace past a workspace that belongs to no project", async () => {
+  const root = tempDir("worker-projectless-");
+  const fake = api(root);
+  fake.list.mockResolvedValueOnce({ entries: [{ id: "scratch", workspaceDirectory: "/scratch", projectRootPath: null }, { id: "workspace", workspaceDirectory: workersDir(root), projectRootPath: null }], pageInfo: { hasMore: false } } as never);
+  await expect(workerWorkspace(fake.paseo, root)).resolves.toBe("workspace");
+  expect(fake.createWorkspace).not.toHaveBeenCalled();
+});

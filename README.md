@@ -1,6 +1,6 @@
 <img src="assets/icon.png" alt="Memorise logo" width="96">
 
-Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.21.1; stored memories and access behavior are unchanged.
+Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.22.0; stored memories and access behavior are unchanged.
 
 # memorise
 

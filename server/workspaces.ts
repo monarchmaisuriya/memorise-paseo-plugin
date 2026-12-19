@@ -26,8 +26,10 @@ export async function markProjectRoots(paseo: PaseoApi, root: string, keys: Proj
   for await (const workspace of allWorkspaces(paseo)) await markRootOf(workspace, root, keys);
 }
 
-// Records the root of one Paseo project, found by id, when it is outside git.
-export async function markProjectRoot(paseo: PaseoApi, root: string, keys: ProjectKeys, projectId: string): Promise<void> {
+// Records the root of one Paseo project, found by id, when it is outside git. A workspace that
+// belongs to no project (projectId null) has no project root to record.
+export async function markProjectRoot(paseo: PaseoApi, root: string, keys: ProjectKeys, projectId: string | null): Promise<void> {
+  if (projectId === null) return;
   const project = (await paseo.projects.list()).projects.find((candidate) => candidate.projectId === projectId);
   if (project) await markRootOf(project, root, keys);
 }
