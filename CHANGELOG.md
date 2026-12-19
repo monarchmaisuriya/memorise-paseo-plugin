@@ -2,6 +2,11 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.21.2] - 2026-12-19
+
+- Fixed for Paseo 0.22.0: once any workspace that belongs to no project existed, Memorise's background workers (suggestions, project scans, clean-ups) could not start. Their workspace lookup read the missing project folder and stopped with "The \"paths[0]\" argument must be of type string. Received null". Workspaces with no project are now skipped in that lookup.
+- Built against Paseo plugin SDK 0.22.0. Still runs on Paseo 0.21.1 or later.
+
 ## [0.21.1] - 2026-12-13
 
 - Fixed: agents on OpenAI models (for example through LiteLLM) failed before their first reply with "Invalid schema for function '…memory_write': … is not a 'regex'". The file-pattern check in `memory_write` now uses a pattern that strict regex engines accept. It allows exactly the same file patterns as before.
