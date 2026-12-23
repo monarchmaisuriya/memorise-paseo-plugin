@@ -86,11 +86,10 @@ function MemoriesView({ repoKey, label, styles }: { repoKey: string | null; labe
   const allowed = useAllowedTypes();
   const where = useMemo(() => ({ repoKey }), [repoKey]);
   const scope = repoKey ? "repo" : "global";
-  const [tab, setTab] = useState<"memories" | "proposed">("memories");
+  const [tab, setTab] = useState<"memories" | "proposed" | "settings">("memories");
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<ViewFilters>(DEFAULT_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
-  const [showTools, setShowTools] = useState(false);
   const [adding, setAdding] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -145,37 +144,31 @@ function MemoriesView({ repoKey, label, styles }: { repoKey: string | null; labe
   return (
     <View style={{ gap: 12 }}>
       <Text style={styles.title}>{projectName(repoKey, label)}</Text>
-      {repoKey && <Text style={styles.muted}>{projectDetail(repoKey)}</Text>}
       <Text style={styles.muted}>
         {repoKey
-          ? isFolderKey(repoKey)
-            ? "A folder outside git. Its memories reach agents started in it or in its subfolders."
-            : "Shared by every clone and worktree of this project."
+          ? `${isFolderKey(repoKey) ? "A folder outside git; its memories reach agents in it and its subfolders" : "Shared by every clone and worktree"} · ${projectDetail(repoKey)}`
           : "Global memories reach agents in every project."}
       </Text>
-      {repoKey && (
-        <View style={styles.row}>
-          <Chip label="Memories" on={tab === "memories"} onPress={() => setTab("memories")} styles={styles} />
-          <Chip label={pending > 0 ? `Suggestions · ${pending}` : "Suggestions"} on={tab === "proposed"} onPress={() => setTab("proposed")} styles={styles} />
-        </View>
-      )}
+      <View style={styles.row}>
+        <Chip label="Memories" on={tab === "memories"} onPress={() => setTab("memories")} styles={styles} />
+        {repoKey && <Chip label={pending > 0 ? `Suggestions · ${pending}` : "Suggestions"} on={tab === "proposed"} onPress={() => setTab("proposed")} styles={styles} />}
+        <Chip label={repoKey ? "Settings" : "Import and export"} on={tab === "settings"} onPress={() => setTab("settings")} styles={styles} />
+      </View>
       <NoticeBar styles={styles} />
       {tab === "proposed" && repoKey ? (
         <Inbox where={where} styles={styles} onChanged={() => memoryChanged()} />
+      ) : tab === "settings" ? (
+        <>
+          {repoKey && <RepoPrefsCard repoKey={repoKey} styles={styles} />}
+          <TransferCard where={where} scope={scope} styles={styles} />
+        </>
       ) : (
         <>
           <View style={styles.row}>
             <Button label={adding ? "Cancel new memory" : "New memory"} styles={styles} onPress={() => setAdding((value) => !value)} />
             <Button label={selecting ? "Done selecting" : "Select"} styles={styles} onPress={() => (selecting ? stopSelecting() : setSelecting(true))} />
-            <Button label={showTools ? (repoKey ? "Hide project settings" : "Hide import and export") : repoKey ? "Project settings" : "Import and export"} styles={styles} onPress={() => setShowTools((value) => !value)} />
           </View>
           {adding && <FactEditor where={where} defaultScope={scope} hasRepo={repoKey !== null} styles={styles} onDone={() => setAdding(false)} />}
-          {showTools && (
-            <>
-              {repoKey && <RepoPrefsCard repoKey={repoKey} styles={styles} />}
-              <TransferCard where={where} scope={scope} styles={styles} />
-            </>
-          )}
           <View style={[styles.row, { flexWrap: "nowrap" }]}>
             <TextInput accessibilityLabel="Search memories" value={query} onChangeText={setQuery} placeholderTextColor={styles.muted.color} placeholder="Search titles, text, and files" style={[styles.input, { minHeight: 0, flex: 1 }]} />
             <Button label={`${showFilters ? "Hide filters" : "Filters"}${active.length > 0 ? ` · ${active.length}` : ""}`} styles={styles} onPress={() => setShowFilters((value) => !value)} />

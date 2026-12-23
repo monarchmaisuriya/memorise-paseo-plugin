@@ -1,6 +1,6 @@
 Memorise gives Claude, Codex, and OpenCode agents one shared memory. A fact learned by one agent in one workspace reaches every later agent in any workspace of the same repository, whichever provider runs it. Your own preferences, saved as global memories, reach agents in every repository.
 
-Memory cards offer Useful, Not useful and Clear feedback. The manager and workspace panel summarize visible votes as usefulness feedback, not factual accuracy. Votes are private local metadata tied to each memory version; global votes are shared across project views. Feedback never changes memory text, ranking or model prompts. Invalid feedback metadata leaves memories usable and shows voting as unavailable instead of inventing a rating.
+Memory cards offer Useful and Not useful feedback; pressing your current vote again clears it. The manager and workspace panel summarize visible votes as usefulness feedback, not factual accuracy. Votes are private local metadata tied to each memory version; global votes are shared across project views. Feedback never changes memory text, ranking or model prompts. Invalid feedback metadata leaves memories usable and shows voting as unavailable instead of inventing a rating.
 
 ## How it works
 
@@ -40,7 +40,9 @@ The daemon auto-archives workers after their terminal turn. Startup and executio
 
 - Through the memory tools, agents write only to their own repository's memories. Global memories come only from you, through `/remember --global` or Memorise. The files themselves belong to your user account, so a program or agent with shell access running as you could still edit them directly. Saved text is always shown to agents as quoted notes: it cannot add lines to the list or end it.
 - Agents can replace or archive a memory (their tool is `memory_retire`) but never delete, pin, move, turn off, or set an expiry on one. A replaced memory is kept as an older version, and you can restore an archived one in Memorise.
-- Writes that look like they contain a secret (private keys, cloud and GitHub tokens, `password=` assignments, text inside `<private>` tags) are refused with the reason. Each repository allows at most 20 agent writes, replacements, and retirements per hour.
+- Writes that look like they contain a secret (private keys, cloud and GitHub tokens, `Bearer` tokens, `password=` assignments, text inside `<private>` tags) are refused with the reason.
+- Blocked folders (Settings > Advanced; by default `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.claude`, `~/.codex`, and any folder named `secrets`) get no memory: agents there get no memories and no memory tools, their sessions are never read for suggestions, and nothing is saved from them. The list is fully editable and can be reset to the built-in one.
+- Each repository allows at most 20 agent writes, replacements, and retirements per hour.
 - Reading memory is approved automatically; saving, changing, or retiring a memory asks you like any other tool, unless the agent runs in a mode that skips approvals (such as bypass or full access). You can turn automatic read approval off.
 - Every tool call is logged to `plugin-data/memorise/audit.jsonl` with time, repository, provider, tool, and memory id, but not the memory text. How often each memory was shown, read, and found is counted in `usage.jsonl` (ids only) and shown in the panel.
 

@@ -16,6 +16,7 @@ import { FactNotFoundError, type MemoryStore } from "./store";
 import { COMPACT_AT_BYTES, type UsageLog } from "./usage";
 import { hasEnded, isVisibleToAgents, orderForAgents } from "./visibility";
 import { PathMatcher } from "./work-files";
+import { blockedFolderOf } from "./blocked-folders";
 
 // Distinctive names: read requests are approved by server name, so a user's own server must not share it.
 export const READ_SERVER = "paseo-memorise";
@@ -70,6 +71,9 @@ export interface MemoryMcpOptions {
   blockedTools?(provider: string): readonly string[];
   // Tells the user an agent saved a memory. Absent: no notice.
   notifySaved?(scope: AgentScope, fact: Fact): Promise<void>;
+  // Folders whose agents get no memory tools, read on every request so a folder added after an
+  // agent started is refused at once. Absent: none.
+  blockedFolders?(): Promise<readonly string[]>;
 }
 
 export function mcpServerEntries(port: number, token: string) {
@@ -411,6 +415,11 @@ export class MemoryMcp {
     const verified = this.options.tokens.verify(req.headers.authorization);
     if (!verified) {
       res.writeHead(401).end("Memory token missing or not valid. Recreate the agent to get a new one.");
+      return;
+    }
+    const blockedBy = this.options.blockedFolders ? await blockedFolderOf(verified.cwd, await this.options.blockedFolders()) : null;
+    if (blockedBy) {
+      res.writeHead(403).end(`This agent's folder is inside a blocked folder (${blockedBy}), so memory tools are off for it.`);
       return;
     }
     // A token made while the folder went by an alias key keeps working, on the key it now means.

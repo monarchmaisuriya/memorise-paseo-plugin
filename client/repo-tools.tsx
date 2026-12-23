@@ -150,7 +150,8 @@ export function PreviewCard({ directory, styles }: { directory: string; styles: 
   const [showText, setShowText] = useState(false);
   if (query.isPending) return <Text style={styles.muted}>Building the preview</Text>;
   if (query.error) return <Text style={styles.danger}>{errorText(query.error)}</Text>;
-  const { off, listed, bytes, text, maxLines, maxBytes } = query.data;
+  const { off, listed, bytes, text, maxLines, maxBytes, blockedBy } = query.data;
+  if (blockedBy) return <Text style={styles.muted}>This folder is inside a blocked folder ({blockedBy}), so new agents here get no memories and no memory tools. Change the list in Settings &gt; Plugins &gt; Memorise &gt; Advanced.</Text>;
   if (off) return <Text style={styles.muted}>Memory is off for this project, so new agents here get no memories and no memory tools.</Text>;
   return (
     <View style={styles.card}>

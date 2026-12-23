@@ -1,7 +1,7 @@
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
 import type { z } from "zod";
 import { approveProposalRpc, listProposalsRpc, memorySettings, rejectProposalRpc, scanProjectRpc, tidyMemoryRpc, type Where } from "../shared/memory";
 import { onMemoryChanged } from "./memory-events";
@@ -47,6 +47,8 @@ function ProposalCard({ proposal, where, styles, onDone, focused, register }: { 
   const editedPaths = paths.split(",").map((glob) => glob.trim()).filter((glob) => glob !== "");
   const action = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: onDone });
   const editable = proposal.kind !== "retire";
+  // The text reads as it will be saved; Edit opens the fields.
+  const [editing, setEditing] = useState(false);
   const view = useRef<View>(null);
   const actions: CardActions = {
     node: () => view.current,
@@ -79,7 +81,12 @@ function ProposalCard({ proposal, where, styles, onDone, focused, register }: { 
           {TARGET_VERB[proposal.kind]} “{target.subject}”: {target.body}
         </Text>
       ))}
-      {editable ? (
+      {editable && !editing ? (
+        <>
+          <Text style={styles.body}>{subject}: {body}</Text>
+          {editedPaths.length > 0 && <Text style={styles.muted}>About {editedPaths.join(", ")}</Text>}
+        </>
+      ) : editable ? (
         <>
           <Text style={styles.muted}>Title</Text>
           <TextInput accessibilityLabel="Title" value={subject} onChangeText={setSubject} style={[styles.input, { minHeight: 0 }]} />
@@ -93,6 +100,7 @@ function ProposalCard({ proposal, where, styles, onDone, focused, register }: { 
       {action.error && <Text style={styles.danger}>{errorText(action.error)}</Text>}
       <View style={styles.row}>
         <Button label="Approve" styles={styles} onPress={actions.approve} />
+        {editable && <Button label={editing ? "Done editing" : "Edit"} accessibilityLabel={`${editing ? "Done editing" : "Edit"} suggestion ${proposal.subject}`} styles={styles} onPress={() => setEditing((value) => !value)} />}
         <Button label="Reject" tone="danger" styles={styles} onPress={actions.reject} />
       </View>
     </View>
@@ -128,6 +136,8 @@ export function Inbox({ where, styles, onChanged, controls = true, keyboard = co
   // is dropped when the list changes.
   const [confirmAll, setConfirmAll] = useState<{ approved: boolean; ids: string[] } | null>(null);
   const [focus, setFocus] = useState(0);
+  // null follows the list: open when there is nothing to review. A press makes it the person's choice.
+  const [asking, setAsking] = useState<boolean | null>(null);
   const cards = useRef(new Map<string, CardActions>());
   const register = useCallback((id: string, actions: CardActions | null) => {
     if (actions) cards.current.set(id, actions);
@@ -174,36 +184,24 @@ export function Inbox({ where, styles, onChanged, controls = true, keyboard = co
   const lastRun = query.data.lastRun;
   const running = lastRun?.state === "running";
   const proposals = query.data.proposals;
+  const askOpen = asking ?? proposals.length === 0;
+  const ask = (hint: string, button: ReactNode) => (
+    <View style={{ gap: 4 }}>
+      <View style={styles.row}>{button}</View>
+      <Text style={styles.muted}>{hint}</Text>
+    </View>
+  );
   return (
     <View style={{ gap: 12 }}>
-      {controls && (
-      <>
-      <Text style={styles.muted}>
-        {captureOn
-          ? `Suggestions from sessions are on. Background runs today: ${query.data.captureRunsToday}${runLimit ? ` of ${runLimit}` : ""}.`
-          : "Suggestions from sessions are off. Turn them on in Settings to have finished sessions suggest memories."}
-      </Text>
-      <View style={styles.row}>
-        <Button label="Suggest from project files" disabled={running || scanRun.isPending} styles={styles} onPress={() => scanRun.mutate("create")} />
-        <Button label="Check memories against project files" disabled={running || scanRun.isPending} styles={styles} onPress={() => scanRun.mutate("refresh")} />
-        <Button label={tidyRun.isPending ? "Starting clean-up" : "Suggest clean-ups"} disabled={running || tidyRun.isPending} styles={styles} onPress={() => tidyRun.mutate()} />
-        <Button label="Refresh" styles={styles} onPress={refresh} />
-      </View>
-      <Text style={styles.muted}>
-        Suggesting from project files reads the README, docs, and build files and suggests memories. Checking also suggests fixes to saved memories those files contradict. Clean-ups suggest merging duplicates, rewording unclear memories, and archiving outdated ones.
-      </Text>
-      {scanRun.isSuccess && <Text style={styles.muted}>Started on {scanRun.data.folder}.</Text>}
-      {scanRun.error && <Text style={styles.danger}>{errorText(scanRun.error)}</Text>}
-      {lastRun && (
+      {controls && lastRun && (
         <Text style={lastRun.state === "failed" ? styles.danger : styles.muted}>
           {lastRun.kind === "scan" ? "Suggesting from project files" : "Clean-up"}
           {lastRun.state === "running" ? ": running. Its suggestions appear here when it finishes." : lastRun.state === "failed" ? ` failed: ${lastRun.message}` : `: done, ${lastRun.message}.`}
         </Text>
       )}
-      {"repoKey" in where && <Text style={styles.muted}>From here, a clean-up can't check cited files. Run it from a workspace's Memorise panel to include that check.</Text>}
-      {tidyRun.error && <Text style={styles.danger}>{errorText(tidyRun.error)}</Text>}
-      </>
-      )}
+      {controls && scanRun.isSuccess && <Text style={styles.muted}>Started on {scanRun.data.folder}.</Text>}
+      {controls && scanRun.error && <Text style={styles.danger}>{errorText(scanRun.error)}</Text>}
+      {controls && tidyRun.error && <Text style={styles.danger}>{errorText(tidyRun.error)}</Text>}
       {proposals.length === 0 && <Text style={styles.muted}>Nothing to review.</Text>}
       {proposals.length > 1 && (
         <View style={styles.row}>
@@ -233,6 +231,29 @@ export function Inbox({ where, styles, onChanged, controls = true, keyboard = co
       {proposals.map((proposal, index) => (
         <ProposalCard key={proposal.id} proposal={proposal} where={where} styles={styles} onDone={refresh} focused={keyboard && keyboardAvailable && index === focused} register={register} />
       ))}
+      {controls && (
+        <View style={[styles.card, { gap: 10 }]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: askOpen }} accessibilityLabel={askOpen ? "Hide ways to ask for suggestions" : "Show ways to ask for suggestions"} onPress={() => setAsking(!askOpen)}>
+            <Text style={styles.body}>{askOpen ? "▾" : "▸"} Ask for suggestions</Text>
+          </Pressable>
+          {askOpen && (
+            <>
+              <Text style={styles.muted}>
+                {captureOn
+                  ? `Suggestions from sessions are on. Background runs today: ${query.data.captureRunsToday}${runLimit ? ` of ${runLimit}` : ""}.`
+                  : "Suggestions from sessions are off. Turn them on in Settings to have finished sessions suggest memories."}
+              </Text>
+              {ask("Reads the README, docs, and build files and suggests memories.", <Button label="Suggest from project files" disabled={running || scanRun.isPending} styles={styles} onPress={() => scanRun.mutate("create")} />)}
+              {ask("Also suggests fixes to saved memories those files contradict.", <Button label="Check memories against project files" disabled={running || scanRun.isPending} styles={styles} onPress={() => scanRun.mutate("refresh")} />)}
+              {ask(
+                `Suggests merging duplicates, rewording unclear memories, and archiving outdated ones.${"repoKey" in where ? " From here it can't check cited files; run it from a workspace's Memorise panel for that." : ""}`,
+                <Button label={tidyRun.isPending ? "Starting clean-up" : "Suggest clean-ups"} accessibilityLabel="Suggest clean-ups" disabled={running || tidyRun.isPending} styles={styles} onPress={() => tidyRun.mutate()} />,
+              )}
+              {ask("Loads suggestions that finished since this list was opened.", <Button label="Refresh" styles={styles} onPress={refresh} />)}
+            </>
+          )}
+        </View>
+      )}
     </View>
   );
 }

@@ -372,6 +372,8 @@ export const previewMemoryRpc = defineRpc({
     maxLines: z.number(),
     maxBytes: z.number(),
     listed: z.array(z.object({ id: factIdSchema, subject: z.string(), reason: listReasonSchema, titleOnly: z.boolean() })),
+    // The blocked-folder entry that turned memory off here, when that is why it is off.
+    blockedBy: z.string().optional(),
   }),
 });
 
@@ -497,6 +499,19 @@ export const toolPolicyRpc = defineRpc({
 
 // Version 2 replaced showMemoryUse (the receipt row only) with showInAgentChats (every row Memorise
 // adds to agent chats), off for everyone on upgrade.
+// Folders where memory never flows in or out: agents there get no memories and no memory tools, their
+// sessions are never read for suggestions, and the app saves nothing from them. A `~/` or `/` entry is
+// that folder and everything inside it; a bare name (no `/`) is any folder with that name.
+export const DEFAULT_BLOCKED_FOLDERS = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.docker", "~/.config/gcloud", "~/.claude", "~/.codex", "secrets"] as const;
+export const blockedFolderEntrySchema = z
+  .string()
+  .trim()
+  .min(1, "A blocked folder can't be empty")
+  .max(300)
+  .refine((entry) => entry.startsWith("~/") || entry.startsWith("/") || (!entry.includes("/") && !entry.startsWith("~")), "A blocked folder starts with ~/ or /, or is a folder name without /")
+  .refine((entry) => !entry.split("/").some((part) => part === ".." || part === "."), "A blocked folder can't contain . or .. as a folder name")
+  .refine((entry) => entry.replace(/^~/, "").split("/").some((part) => part !== ""), "A blocked folder can't be the whole disk or the home folder");
+
 function migrateMemorySettings(values: unknown, fromVersion: number): Record<string, unknown> {
   if (fromVersion !== 1) throw new Error(`Expected Memorise settings version 1 to migrate, got version ${fromVersion}`);
   if (typeof values !== "object" || values === null) throw new Error(`Expected Memorise settings version 1 to be an object, got ${values === null ? "null" : typeof values}`);
@@ -549,6 +564,8 @@ export const memorySettings = defineSettings({
     projectAutoScan: z.enum(["off", "once", "weekly"]).default("off"),
     // Memory types of the user's own, allowed next to the built-in ones. Empty: built-in types only.
     customTypes: customTypesSchema.default([]),
+    // Fully editable: an empty list blocks no folder.
+    blockedFolders: z.array(blockedFolderEntrySchema).max(50).default([...DEFAULT_BLOCKED_FOLDERS]),
   }),
 });
 export type MemorySettings = z.infer<typeof memorySettings.schema>;

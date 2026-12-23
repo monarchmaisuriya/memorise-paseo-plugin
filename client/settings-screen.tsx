@@ -3,18 +3,23 @@ import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsS
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text } from "react-native";
-import { type MemorySettings, memorySettings, PROVIDERS, toolPolicyRpc } from "../shared/memory";
+import { DEFAULT_BLOCKED_FOLDERS, type MemorySettings, memorySettings, PROVIDERS, toolPolicyRpc } from "../shared/memory";
 import { errorText, toolPolicyText } from "./copy";
 import { fontSizeOf } from "./panel-ui";
 
 type NumberKey = "memoryMaxChars" | "indexMaxLines" | "expiryDays" | "mcpPort" | "captureIdleMinutes" | "captureMinUserMessages" | "captureMaxPerDay";
 type TextKey = "captureModel" | "captureInstructions" | "captureExclusions" | "tidyModel";
-type DraftKey = NumberKey | TextKey | "customTypes";
+type DraftKey = NumberKey | TextKey | "customTypes" | "blockedFolders";
 
 const CUSTOM_TYPES = {
   key: "customTypes" as const,
   label: "Custom kinds",
   hint: "Kinds of your own, next to Preference, Decision, Gotcha, How-to and Reference. Separate them with commas, such as eval-trap, runbook. Each is lowercase letters, digits and dashes, starting with a letter, up to 24 characters; up to 20 kinds. Agents and background runs may use these and no others. Removing a kind keeps the memories that have it.",
+};
+const BLOCKED_FOLDERS = {
+  key: "blockedFolders" as const,
+  label: "Blocked folders",
+  hint: "Agents in these folders, or in any folder inside them, get no memories and no memory tools; their sessions are never read for suggestions; and nothing is saved from them. Separate entries with commas. Start an entry with ~/ for your home folder or / for a full path; a name without / blocks every folder with that name. An empty list blocks no folder.",
 };
 const listedTypes = (text: string) => text.split(",").map((type) => type.trim()).filter((type) => type !== "");
 
@@ -78,21 +83,24 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
       if (draft !== undefined) next[key] = draft;
     }
     if (drafts.customTypes !== undefined) next.customTypes = listedTypes(drafts.customTypes);
+    if (drafts.blockedFolders !== undefined) next.blockedFolders = listedTypes(drafts.blockedFolders);
     // A number out of range is named with its label here, rather than refused later as raw validation output.
     const checked = memorySettings.schema.safeParse(next);
     if (!checked.success) {
-      setInputError(errorText(checked.error, Object.fromEntries([...ADVANCED_NUMBERS, ...ADVANCED_TEXTS, CUSTOM_TYPES].map(({ key, label }) => [key, `“${label}”`]))));
+      setInputError(errorText(checked.error, Object.fromEntries([...ADVANCED_NUMBERS, ...ADVANCED_TEXTS, CUSTOM_TYPES, BLOCKED_FOLDERS].map(({ key, label }) => [key, `“${label}”`]))));
       return;
     }
     setInputError(null);
     void settings.save(next, settings.revision).then((saved) => saved && setDrafts({}));
   };
+  const saved = (key: DraftKey) => (key === "customTypes" || key === "blockedFolders" ? settings.values[key].join(", ") : String(settings.values[key]));
+  // The input keeps its own text; keyed by the saved value, it shows a value saved elsewhere (such as a reset).
   const input = ({ key, label, hint }: { key: DraftKey; label: string; hint: string }) => (
     <SettingsInput
-      key={key}
+      key={`${key}:${saved(key)}`}
       label={label}
       hint={hint}
-      initialValue={key === "customTypes" ? settings.values.customTypes.join(", ") : String(settings.values[key])}
+      initialValue={saved(key)}
       disabled={settings.saving}
       onChangeText={(text) => setDrafts((current) => ({ ...current, [key]: text }))}
     />
@@ -146,7 +154,7 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
           />
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title="Suggestions from sessions">
+      <SettingsSection title="Suggestions">
         <SettingsCard>
           <SettingsSwitch
             label="Suggest memories from sessions"
@@ -163,10 +171,6 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
             disabled={settings.saving}
             onValueChange={(captureProvider) => save({ ...settings.values, captureProvider })}
           />
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="Clean up">
-        <SettingsCard>
           <SettingsSwitch
             label="Clean up each project weekly"
             hint="Suggests merging duplicates, rewording unclear memories, and archiving outdated ones. Otherwise only when you press Suggest clean-ups."
@@ -174,10 +178,6 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
             disabled={settings.saving}
             onValueChange={(tidyWeekly) => save({ ...settings.values, tidyWeekly })}
           />
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="Project files">
-        <SettingsCard>
           <SettingsSelect
             label="Suggest from project files automatically"
             hint="For every project with an open workspace. Uses at most half the background runs per day, and skips projects with memory or session suggestions off."
@@ -188,7 +188,7 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
           />
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title="Advanced" info="Memory length, prompt size, hiding unused memories, timing and limits for background runs, models, guidance, and the tools port.">
+      <SettingsSection title="Advanced" info="Blocked folders, memory length, prompt size, hiding unused memories, timing and limits for background runs, models, guidance, and the tools port.">
         <SettingsCard>
           <SettingsSelect
             label="Clean-up and project files provider"
@@ -200,6 +200,14 @@ export function MemorySettingsScreen({ theme }: PluginSurfaceProps) {
           />
         </SettingsCard>
         <SettingsCard>
+          {input(BLOCKED_FOLDERS)}
+          <SettingsAction
+            label="Built-in blocked folders"
+            hint={`Built-in list: ${DEFAULT_BLOCKED_FOLDERS.join(", ")}`}
+            actionLabel="Reset to built-in list"
+            disabled={settings.saving}
+            onPress={() => void settings.save({ ...settings.values, blockedFolders: [...DEFAULT_BLOCKED_FOLDERS] }, settings.revision).then((saved) => saved && setDrafts(({ blockedFolders: _reset, ...rest }) => rest))}
+          />
           {input(CUSTOM_TYPES)}
           {ADVANCED_NUMBERS.map(input)}
           {ADVANCED_TEXTS.map(input)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedTypes, BUILTIN_TYPES, evidenceListSchema, MAX_CUSTOM_TYPES, memorySettings, memoryTypeSchema, typeProblem, proposalsCardSchema } from "./memory";
+import { allowedTypes, BUILTIN_TYPES, DEFAULT_BLOCKED_FOLDERS, evidenceListSchema, MAX_CUSTOM_TYPES, memorySettings, memoryTypeSchema, typeProblem, proposalsCardSchema } from "./memory";
 
 describe("input evidence validation", () => {
   it.each(["C:\\private\\notes.md", "..\\outside.md", "../outside.md", "/private/notes.md", "bad\u0000path"])("rejects nonportable project path %j", (path) => {
@@ -65,7 +65,7 @@ describe("memory settings", () => {
     // Paseo runs the migration, then the schema, and saves the result.
     const migrated = memorySettings.schema.parse(await migrate(savedByVersion1, 1));
     const { showMemoryUse: _dropped, ...kept } = savedByVersion1;
-    expect(migrated).toEqual({ ...kept, showInAgentChats: false, openSuggestionCards: false, notifyBackgroundRuns: false, customTypes: [] });
+    expect(migrated).toEqual({ ...kept, showInAgentChats: false, openSuggestionCards: false, notifyBackgroundRuns: false, customTypes: [], blockedFolders: [...DEFAULT_BLOCKED_FOLDERS] });
   });
 
   it("refuses settings from a version it does not know", () => {

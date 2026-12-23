@@ -2,6 +2,17 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [Unreleased]
+
+- New setting, Settings > Plugins > Memorise > Advanced > Blocked folders. Agents in a listed folder, or any folder inside it, get no memories, no memory tools, and no automatic read approval. Their sessions are never read for suggestions, their projects are never scanned or cleaned up from there, and the workspace panel and `/remember` save, edit, move, restore an older version of, import, and approve nothing from them. Folder names match whatever their case. The tool servers also refuse agents already running there. The list starts with `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.claude`, `~/.codex`, and any folder named `secrets`. Every entry can be edited or removed; **Reset to built-in list** restores it. Symlinks are followed. The panel's **What agents see** tab names the blocking entry.
+- `Bearer` tokens (such as `Authorization: Bearer …` with 20 or more token characters, at least one a digit) are refused in memories like other secrets, and removed from transcripts sent for suggestions.
+- Memory cards show **Edit**, **Pin**, **Useful**, **Not useful**, and **More**. **Turn off** and the cited files moved under **More**. **Clear** is gone: press your current vote again to clear it.
+- Suggestions show their text as it will be saved; **Edit** opens the title, text, and file patterns.
+- The Suggestions tab lists the suggestions first. **Suggest from project files**, **Check memories against project files**, **Suggest clean-ups**, and **Refresh** moved to **Ask for suggestions** below the list, each with a one-line hint; it starts open when there is nothing to review.
+- A project in Memorise has a **Settings** tab (its switches, and import and export) in place of the **Project settings** button; Global has an **Import and export** tab. The header is two lines instead of three.
+- The workspace panel's "Open in manager" button is now "Open Memorise".
+- Settings: "Suggestions from sessions", "Clean up", and "Project files" are one **Suggestions** section with the same four controls.
+
 ## [0.21.2] - 2026-12-19
 
 - Fixed for Paseo 0.22.0: once any workspace that belongs to no project existed, Memorise's background workers (suggestions, project scans, clean-ups) could not start. Their workspace lookup read the missing project folder and stopped with "The \"paths[0]\" argument must be of type string. Received null". Workspaces with no project are now skipped in that lookup.

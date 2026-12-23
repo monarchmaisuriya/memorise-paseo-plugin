@@ -81,6 +81,16 @@ describe("memory MCP servers", () => {
     await expect(connect("write", forged)).rejects.toThrow(/401|not valid/);
   });
 
+  it("refuses an agent whose folder is inside a blocked folder, even with a valid token", async () => {
+    const vault = await realpath(tempDir("mcp-vault-"));
+    await new Promise((resolve) => http.close(resolve));
+    http = await new MemoryMcp({ store, tokens, search: new SearchIndex(store.root), usage: new UsageLog(store.root), keys, expiryDays: async () => 60, includeGlobal: async () => true, types: async () => allowedTypes(customTypes), blockedFolders: async () => [vault] }).listen(0);
+    port = (http.address() as AddressInfo).port;
+    await expect(connect("read", bearer({ repoKey: REPO, cwd: join(vault, "keys"), provider: "claude" }))).rejects.toThrow(/403|blocked folder/);
+    await expect(connect("write", bearer({ repoKey: REPO, cwd: vault, provider: "claude" }))).rejects.toThrow(/403|blocked folder/);
+    expect((await (await connect("read", bearer({ repoKey: REPO, cwd: "/tmp", provider: "claude" }))).listTools()).tools.length).toBe(2);
+  });
+
   it("keeps the read and write tools on separate servers", async () => {
     const auth = bearer({ repoKey: REPO, cwd: "/tmp", provider: "claude" });
     const readTools = (await (await connect("read", auth)).listTools()).tools.map((tool) => tool.name);

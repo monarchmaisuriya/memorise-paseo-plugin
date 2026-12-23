@@ -223,6 +223,34 @@ describe("memorise server entry", () => {
     cleanup = () => undefined;
   });
 
+  it("gives no memory in a blocked folder: no prompt section, no tools, no read approval, no preview, no saves", async () => {
+    const vault = await repoWithOrigin("git@github.com:acme/vault.git");
+    const inner = join(vault, "keys");
+    await mkdir(inner);
+    const fake = start({ ...defaults, blockedFolders: [vault] });
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { config } = await fake.create({ provider: "claude", cwd: inner, systemPrompt: "Own.", mcpServers: other });
+    expect(config.systemPrompt).toBe("Own.");
+    expect(Object.keys(config.mcpServers)).toEqual(["excalidraw"]);
+    expect(logs.mock.calls.flat().join("\n")).toContain(`[memorise] no memory for a claude agent in ${inner}: it is inside blocked folder ${vault}`);
+    logs.mockRestore();
+    await fake.permission({ id: "r1", name: "mcp__paseo-memorise__memory_read" }, inner);
+    expect(fake.respondToPermission).not.toHaveBeenCalled();
+    expect(await fake.call("memory.preview", { directory: inner })).toMatchObject({ off: true, blockedBy: vault, listed: [] });
+    await expect(fake.call("memory.save", { where: { directory: inner }, scope: "global", type: "howto", subject: "x", body: "y" })).rejects.toThrow(`inside a blocked folder (${vault})`);
+    await expect(fake.call("memory.import", { where: { directory: inner }, scope: "global", text: "- [howto] x: y", dryRun: true })).rejects.toThrow(`inside a blocked folder (${vault})`);
+    // Changing a memory's text from the blocked workspace's panel is a save from it too.
+    const { fact: kept } = await fake.call("memory.save", { where: { repoKey: "github.com/acme/vault" }, scope: "repo", type: "howto", subject: "keep", body: "Saved from the screen." });
+    await expect(fake.call("memory.update", { where: { directory: inner }, id: kept.id, body: "Changed from the panel." })).rejects.toThrow(`inside a blocked folder (${vault})`);
+    await expect(fake.call("memory.move", { where: { directory: inner }, id: kept.id, to: "global" })).rejects.toThrow(`inside a blocked folder (${vault})`);
+    // The Memorise screen names a project, not a folder, so it stays usable.
+    expect((await fake.call("memory.save", { where: { repoKey: "github.com/acme/vault" }, scope: "repo", type: "howto", subject: "x", body: "y" })).fact.subject).toBe("x");
+    // An empty list blocks nothing.
+    await cleanup();
+    const open = start({ ...defaults, blockedFolders: [] });
+    expect(Object.keys((await open.create({ provider: "claude", cwd: inner, mcpServers: other })).config.mcpServers).sort()).toEqual(["excalidraw", "paseo-memorise", "paseo-memorise-write"]);
+  });
+
   it("keeps the memory tools a provider's Paseo tool policy blocks out of later agents' prompts, and lists them for settings", async () => {
     const fake = start();
     const cwd = await repoWithOrigin("git@github.com:acme/api.git");

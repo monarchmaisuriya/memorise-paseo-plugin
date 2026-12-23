@@ -354,6 +354,27 @@ describe("capture", () => {
     expect(fake.created).toHaveLength(0);
   });
 
+  it("never reads sessions or scans projects inside a blocked folder", async () => {
+    await writeFile(join(cwd, "README.md"), "Notes.\n");
+    const fake = fakePaseo(conversation(5), reply, [cwd]);
+    capture.remember(fake.paseo);
+    values = { ...values, projectAutoScan: "once", blockedFolders: [cwd] };
+    const run = vi.spyOn(capture, "captureNow");
+    vi.useFakeTimers();
+    await capture.onTurnEnded(agent, fake.paseo);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    vi.useRealTimers();
+    expect(run).not.toHaveBeenCalled();
+    run.mockRestore();
+    expect(await capture.captureNow(agent)).toBe(0);
+    expect(await capture.scanIfDue(REPO, cwd)).toBe(false);
+    await expect(capture.startScan(REPO, cwd, "create")).rejects.toThrow(`inside a blocked folder (${cwd})`);
+    await store.create({ scope: "repo", repoKey: REPO, type: "howto", subject: "a", body: "One.", paths: [], pinned: false, activation: "listed", enabled: true, until: null, supersedes: null, source: { by: "user", provider: null, branch: null, commit: null }, citations: [] });
+    await store.create({ scope: "repo", repoKey: REPO, type: "howto", subject: "b", body: "Two.", paths: [], pinned: false, activation: "listed", enabled: true, until: null, supersedes: null, source: { by: "user", provider: null, branch: null, commit: null }, citations: [] });
+    await expect(capture.startTidy(REPO, cwd)).rejects.toThrow(`inside a blocked folder (${cwd})`);
+    expect(fake.created).toHaveLength(0);
+  });
+
   it("retries a failed first scan a day later, not hourly", async () => {
     await writeFile(join(cwd, "README.md"), "Run make dev.\n");
     const fake = fakePaseo([], "not json");

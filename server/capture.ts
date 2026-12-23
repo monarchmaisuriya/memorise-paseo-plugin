@@ -19,6 +19,7 @@ import { usageOf, type UsageLog } from "./usage";
 import { isVisibleToAgents } from "./visibility";
 import { extractJson, isWorkerCwd, runWorker, workersDir } from "./workers";
 import { openRepoCheckouts } from "./workspaces";
+import { blockedFolderMessage, blockedFolderOf } from "./blocked-folders";
 
 const MINUTE_MS = 60_000;
 const WORKER_TIMEOUT_MS = 5 * MINUTE_MS;
@@ -187,6 +188,7 @@ export class Capture {
     this.remember(paseo);
     if (this.closed || this.isWorker(agent.id, agent.cwd) || !supportedProvider(agent.provider)) return;
     const values = await this.deps.settings();
+    if (await blockedFolderOf(agent.cwd, values.blockedFolders)) return;
     const repoKey = await this.deps.keys.keyOf(agent.cwd).catch(() => null);
     if (this.closed || !repoKey || !(await this.captureOn(values, repoKey))) return;
     clearTimeout(this.timers.get(agent.id));
@@ -278,6 +280,8 @@ export class Capture {
       const paseo = this.paseo;
       if (!paseo) throw new Error("The plugin has not seen Paseo yet; open an agent and try again");
       const values = await this.deps.settings();
+      const blockedBy = await blockedFolderOf(cwd, values.blockedFolders);
+      if (blockedBy) throw new Error(blockedFolderMessage(blockedBy, "its files are never read for suggestions"));
       const project = await this.deps.keys.resolve(cwd);
       if (project.key !== repoKey) throw new Error(`${cwd} belongs to ${project.key}, not ${repoKey}`);
       const files = await readProjectFiles(project.root);
@@ -368,7 +372,7 @@ export class Capture {
       const provider = values.captureProvider === "session" ? supportedProvider(agent.provider) : values.captureProvider;
       // A model id belongs to one provider, so it applies only when one provider reads every session.
       const model = values.captureProvider === "session" ? "" : values.captureModel;
-      if (!provider) return 0;
+      if (!provider || (await blockedFolderOf(agent.cwd, values.blockedFolders))) return 0;
       const repoKey = await this.deps.keys.keyOf(agent.cwd).catch(() => null);
       // Captured memories belong to a repo; global memories come only from the user.
       if (!repoKey || !(await this.captureOn(values, repoKey))) return 0;
@@ -460,6 +464,8 @@ export class Capture {
     this.tidying.add(repoKey);
     try {
       const values = await this.deps.settings();
+      const blockedBy = cwd ? await blockedFolderOf(cwd, values.blockedFolders) : null;
+      if (blockedBy) throw new Error(blockedFolderMessage(blockedBy, "clean-ups can't start from it; start the clean-up from the Memorise screen instead"));
       const facts = (await this.deps.store.list(repoKey)).filter((fact) => fact.scope === "repo" && isVisibleToAgents(fact, 0));
       if (facts.length < 2) throw new Error("Clean up needs at least 2 memories agents can see in this project");
       const paseo = this.paseo;
@@ -548,7 +554,7 @@ export class Capture {
     const next = this.autoScans.then(async () => {
       if (this.closed) return false;
       const values = await this.deps.settings();
-      if (values.projectAutoScan === "off" || this.scanning.has(repoKey) || isWorkerCwd(this.deps.root, folder)) return false;
+      if (values.projectAutoScan === "off" || this.scanning.has(repoKey) || isWorkerCwd(this.deps.root, folder) || (await blockedFolderOf(folder, values.blockedFolders))) return false;
       const prefs = await this.deps.repoPrefs.get(repoKey);
       if (!prefs.enabled || prefs.capture === "off") return false;
       if ((await this.runsToday()) >= Math.max(1, Math.floor(values.captureMaxPerDay / 2))) return false;

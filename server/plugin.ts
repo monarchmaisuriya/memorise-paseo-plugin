@@ -56,6 +56,7 @@ import { ProjectKeys } from "./project-keys";
 import { RepoPrefs } from "./repo-prefs";
 import { SearchIndex } from "./search-index";
 import { assertNoSecret } from "./secrets";
+import { blockedFolderMessage, blockedFolderOf } from "./blocked-folders";
 import { MemoryStore } from "./store";
 import { readTimelineSince, timelineEnd } from "./timeline";
 import { formatExport, importKey, parseImport } from "./transfer";
@@ -177,6 +178,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       includeGlobal: async (repoKey) => (await repoPrefs.get(repoKey)).includeGlobal,
       types: currentTypes,
       blockedTools,
+      blockedFolders: async () => (await currentSettings()).blockedFolders,
       notifySaved: (scope, fact) =>
         notices.saved(scope, fact).catch((error: unknown) => console.error(`[memorise] could not show the notice for memory ${fact.id}: ${error instanceof Error ? error.message : String(error)}`)),
     });
@@ -205,6 +207,8 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // when the repo has memory turned off.
   async function prepareMemory(cwd: string, values: MemorySettings, provider: string | null = null) {
     const { store, repoPrefs, keys, mcpProblem } = await runtime;
+    const blockedBy = await blockedFolderOf(cwd, values.blockedFolders);
+    if (blockedBy) return { off: true as const, repoKey: null, blockedBy };
     const problems: string[] = mcpProblem ? [mcpProblem] : [];
     const project = await keys.resolve(cwd).catch((error: unknown) => {
       problems.push(`repo memory is unavailable for this session (${String(error)})`);
@@ -290,7 +294,10 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       if (isWorkerRequest(root, config.cwd, request.env) || inPluginWorkers(root, config.cwd)) return { ...request, config: stripped };
       await projectRootsKnown(paseo);
       const prepared = await prepareMemory(config.cwd, values, provider);
-      if (prepared.off) return { ...request, config: stripped };
+      if (prepared.off) {
+        if ("blockedBy" in prepared) console.log(`[memorise] no memory for a ${provider} agent in ${config.cwd}: it is inside blocked folder ${prepared.blockedBy}`);
+        return { ...request, config: stripped };
+      }
       const { repoKey, section } = prepared;
       if (values.showInAgentChats) rememberListed(resolve(config.cwd), section.shownIds.length);
       await usage.record("shown", section.shownIds).catch((error: unknown) => console.error(`[memorise] usage log write failed: ${String(error)}`));
@@ -332,7 +339,8 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // the create hook applies. Where it is not, a tool that carries the read server's name did not
   // come from Memorise, so the permission hook must not approve it.
   async function givesMemoryTools(provider: string, cwd: string): Promise<boolean> {
-    if (!supportedProvider(provider) || !(await currentSettings()).enabled) return false;
+    const values = await currentSettings();
+    if (!supportedProvider(provider) || !values.enabled || (await blockedFolderOf(cwd, values.blockedFolders))) return false;
     const { repoPrefs, keys, mcpProblem } = await runtime;
     if (mcpProblem !== null) return false;
     const repoKey = await keys.keyOf(cwd).catch((error: unknown) => {
@@ -418,6 +426,14 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
 
   // The panel names a workspace folder; the manager names a repo key, or null for global only.
   const repoKeyOf = async (where: Where): Promise<string | null> => ("directory" in where ? (await runtime).keys.keyOf(where.directory) : (await runtime).keys.canonical(where.repoKey));
+  // A save, text edit, move, revert or approval from a workspace folder inside a blocked folder is
+  // refused: each writes memory text from that folder. The Memorise screen names a
+  // project, not a folder, so it is never refused here.
+  const refuseBlockedWhere = async (where: Where) => {
+    if (!("directory" in where)) return;
+    const entry = await blockedFolderOf(where.directory, (await currentSettings()).blockedFolders);
+    if (entry) throw new Error(blockedFolderMessage(entry, "memories can't be saved from it"));
+  };
 
   server.handle(listMemoriesRpc, async ({ where }) => {
     const [{ store, usage, feedback }, repoKey, values] = await Promise.all([runtime, repoKeyOf(where), currentSettings()]);
@@ -434,6 +450,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   });
 
   server.handle(saveMemoryRpc, async ({ where, scope, type, subject, body, paths, pinned, activation, enabled, until }) => {
+    await refuseBlockedWhere(where);
     const [{ store }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     if (scope === "repo" && !repoKey) throw new Error("No project was chosen; save the memory as global instead.");
     const problem = typeProblem(type, await currentTypes());
@@ -446,6 +463,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // A content change is a new version that also carries any control change; controls alone change
   // in place. Either way it is one write.
   server.handle(updateMemoryRpc, async ({ where, id, subject, body, type, paths, activation, enabled, until }) => {
+    await refuseBlockedWhere(where);
     const [{ store }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     assertNoSecret(subject ?? "", body ?? "");
     // A memory keeps a type that has left the list; only choosing a different one is checked.
@@ -486,7 +504,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
     const values = await currentSettings();
     const prepared = await prepareMemory(directory, values);
     const limits = { maxLines: values.indexMaxLines, maxBytes: INDEX_MAX_BYTES };
-    if (prepared.off) return { repoKey: prepared.repoKey, off: true, text: "", bytes: 0, ...limits, listed: [] };
+    if (prepared.off) return { repoKey: prepared.repoKey, off: true, text: "", bytes: 0, ...limits, listed: [], ...("blockedBy" in prepared && { blockedBy: prepared.blockedBy }) };
     const shown = new Set(prepared.section.shownIds);
     const listed = prepared.ranked
       .filter(({ fact }) => shown.has(fact.id))
@@ -504,6 +522,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // Imported memories are the user's own. Duplicates of current memories in the target scope, and
   // repeats within the same import, are skipped and named.
   server.handle(importMemoryRpc, async ({ where, scope, text, dryRun }) => {
+    await refuseBlockedWhere(where);
     const [{ store }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     if (scope === "repo" && !repoKey) throw new Error("No project was chosen; import the memories as global instead.");
     const { entries, skipped } = parseImport(text, await currentTypes());
@@ -566,11 +585,13 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   });
 
   server.handle(revertMemoryRpc, async ({ where, id, versionId }) => {
+    await refuseBlockedWhere(where);
     const [{ store }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     return { fact: await store.revert(id, versionId, repoKey, BY_USER) };
   });
 
   server.handle(moveMemoryRpc, async ({ where, id, to }) => {
+    await refuseBlockedWhere(where);
     const [{ store }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     return { fact: await store.move(id, repoKey, to) };
   });
@@ -614,6 +635,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   });
 
   server.handle(approveProposalRpc, async ({ where, id, subject, body, paths }) => {
+    await refuseBlockedWhere(where);
     const [{ store, proposals }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     if (!repoKey) throw new Error("Suggestions belong to a project; choose one.");
     await proposals.approve(id, repoKey, store, { subject, body, paths });

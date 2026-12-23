@@ -70,7 +70,7 @@ function savedBy(fact: ListedFact): string {
   return `Saved by ${provider}`;
 }
 
-// One memory: three everyday actions, the rest under More. `showRepo` names the project where cards
+// One memory: Edit, Pin and the two votes, the rest under More. `showRepo` names the project where cards
 // from several projects share a list. `onSelect` adds a select chip.
 export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, showRepo }: { fact: ListedFact; where: Where; hasRepo: boolean; styles: Styles; selected?: boolean; onSelect?(): void; showRepo?: boolean }) {
   const update = useRpc(updateMemoryRpc);
@@ -101,7 +101,21 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
       announce({ text: to === "global" ? `Made ${title} global` : `Moved ${title} to this project`, undo: () => move({ where, id: moved.id, to: to === "global" ? "repo" : "global" }) });
     });
   if (editing) return <FactEditor where={where} fact={fact} defaultScope={fact.scope} hasRepo={hasRepo} styles={styles} onDone={() => setEditing(false)} />;
+  const vote = fact.feedback?.vote ?? null;
+  const votingOff = feedback.isPending || !!fact.feedbackError;
+  // Pressing the current vote again clears it.
+  const voteButton = (value: FeedbackVote, label: string) => (
+    <Button
+      label={vote === value ? `${label} (your vote)` : label}
+      tone={vote === value ? "primary" : undefined}
+      accessibilityLabel={`Mark ${fact.subject} ${label.toLowerCase()}${vote === value ? ", current vote, press to clear" : ""}`}
+      disabled={votingOff}
+      styles={styles}
+      onPress={() => feedback.mutate(vote === value ? null : value)}
+    />
+  );
   const deleteButton = <Button label="Delete" tone="danger" styles={styles} onPress={() => setConfirmDelete(true)} />;
+  const citesButton = fact.citations.length > 0 && <Button label={showCitations ? "Hide cited files" : `Cites ${fact.citations.length === 1 ? "1 file" : `${fact.citations.length} files`}`} styles={styles} onPress={() => setShowCitations((value) => !value)} />;
   const historyButton = <Button label={showHistory ? "Hide history" : "History"} styles={styles} onPress={() => setShowHistory((value) => !value)} />;
   const details = [
     showRepo && fact.repoKey ? projectName(fact.repoKey) : null,
@@ -121,32 +135,6 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
       </View>
       <Text style={styles.body}>{fact.body}</Text>
       <Text style={styles.muted}>{details.join(" · ")}</Text>
-      {current && (
-        <View style={{ gap: 6 }}>
-          <Text style={styles.muted}>Your feedback: {fact.feedbackError ? "Unavailable (vote unknown)" : fact.feedback?.vote === "useful" ? "Useful" : fact.feedback?.vote === "not-useful" ? "Not useful" : "Not rated"}. This rates usefulness, not factual accuracy.</Text>
-          <View style={styles.row}>
-            <Button label="Useful" tone={fact.feedback?.vote === "useful" ? "primary" : undefined} accessibilityLabel={`Mark ${fact.subject} useful${fact.feedback?.vote === "useful" ? ", current vote" : ""}`} disabled={feedback.isPending || !!fact.feedbackError} styles={styles} onPress={() => feedback.mutate("useful")} />
-            <Button label="Not useful" tone={fact.feedback?.vote === "not-useful" ? "primary" : undefined} accessibilityLabel={`Mark ${fact.subject} not useful${fact.feedback?.vote === "not-useful" ? ", current vote" : ""}`} disabled={feedback.isPending || !!fact.feedbackError} styles={styles} onPress={() => feedback.mutate("not-useful")} />
-            <Button label="Clear" accessibilityLabel={`Clear feedback for ${fact.subject}`} disabled={feedback.isPending || !!fact.feedbackError || !fact.feedback} styles={styles} onPress={() => feedback.mutate(null)} />
-          </View>
-          {feedback.isPending && <Text style={styles.muted}>Saving feedback</Text>}
-          {feedback.error && <Text accessibilityLiveRegion="polite" style={styles.danger}>{errorText(feedback.error)}</Text>}
-          {fact.feedbackError && <Text accessibilityLiveRegion="polite" style={styles.danger}>{fact.feedbackError}</Text>}
-        </View>
-      )}
-      {fact.citations.length > 0 && (
-        <View style={styles.row}>
-          <Button label={showCitations ? "Hide cited files" : `Cites ${fact.citations.length === 1 ? "1 file" : `${fact.citations.length} files`}`} styles={styles} onPress={() => setShowCitations((value) => !value)} />
-        </View>
-      )}
-      {showCitations &&
-        fact.citations.map((citation) => (
-          <Text key={`${citation.path}:${citation.lines ?? ""}`} style={styles.muted}>
-            {citation.path}
-            {citation.lines ? `, lines ${citation.lines}` : ""}
-            {citation.commit ? ` (as of commit ${citation.commit})` : " (as saved)"}
-          </Text>
-        ))}
       {action.error && <Text style={styles.danger}>{errorText(action.error)}</Text>}
       {confirmDelete ? (
         <View style={[styles.row, styles.card, { backgroundColor: "transparent" }]}>
@@ -158,25 +146,40 @@ export function FactCard({ fact, where, hasRepo, styles, selected, onSelect, sho
         <View style={styles.row}>
           <Button label="Edit" styles={styles} onPress={() => setEditing(true)} />
           <Button label={fact.pinned ? "Unpin" : "Pin"} styles={styles} onPress={() => action.mutate(() => pin({ where, id: fact.id, pinned: !fact.pinned }))} />
-          <Button label={fact.enabled ? "Turn off" : "Turn on"} styles={styles} onPress={() => action.mutate(() => update({ where, id: fact.id, enabled: !fact.enabled }))} />
-          <Button label={more ? "Less" : "More"} styles={styles} onPress={() => setMore((value) => !value)} />
+          {voteButton("useful", "Useful")}
+          {voteButton("not-useful", "Not useful")}
+          <Button label={more ? "Less" : "More"} accessibilityLabel={`${more ? "Fewer" : "More"} actions for ${fact.subject}`} styles={styles} onPress={() => setMore((value) => !value)} />
         </View>
       ) : (
         <View style={styles.row}>
           {fact.status === "retired" && !fact.superseded && <Button label="Restore" styles={styles} onPress={() => action.mutate(() => restore({ where, id: fact.id }))} />}
           {historyButton}
           {deleteButton}
+          {citesButton}
         </View>
       )}
+      {current && feedback.isPending && <Text style={styles.muted}>Saving feedback</Text>}
+      {current && feedback.error && <Text accessibilityLiveRegion="polite" style={styles.danger}>{errorText(feedback.error)}</Text>}
+      {current && fact.feedbackError && <Text accessibilityLiveRegion="polite" style={styles.danger}>Votes unavailable. {fact.feedbackError}</Text>}
       {current && more && !confirmDelete && (
         <View style={styles.row}>
+          <Button label={fact.enabled ? "Turn off" : "Turn on"} styles={styles} onPress={() => action.mutate(() => update({ where, id: fact.id, enabled: !fact.enabled }))} />
           <Button label="Archive" styles={styles} onPress={archive} />
           {fact.scope === "repo" && <Button label="Make global" styles={styles} onPress={() => moveTo("global")} />}
           {fact.scope === "global" && hasRepo && <Button label="Move to this project" styles={styles} onPress={() => moveTo("repo")} />}
           {historyButton}
           {deleteButton}
+          {citesButton}
         </View>
       )}
+      {(!current || more) && showCitations &&
+        fact.citations.map((citation) => (
+          <Text key={`${citation.path}:${citation.lines ?? ""}`} style={styles.muted}>
+            {citation.path}
+            {citation.lines ? `, lines ${citation.lines}` : ""}
+            {citation.commit ? ` (as of commit ${citation.commit})` : " (as saved)"}
+          </Text>
+        ))}
       {more && evidenceLines(fact.evidence).map((line) => <Text key={line} selectable style={styles.muted}>{line}</Text>)}
       {showHistory && <History fact={fact} where={where} styles={styles} />}
     </View>

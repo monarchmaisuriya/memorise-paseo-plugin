@@ -45,7 +45,7 @@ export function MemoryPanel({ theme, layout, workspaceId, openManager }: PluginW
         <Chip label="Memories" on={tab === "memories"} onPress={() => setTab("memories")} styles={styles} />
         {repoKey && <Chip label="Suggestions" on={tab === "proposed"} onPress={() => setTab("proposed")} styles={styles} />}
         <Chip label="What agents see" on={tab === "agents"} onPress={() => setTab("agents")} styles={styles} />
-        <Button label="Open in manager" styles={styles} onPress={() => openManager(repoKey)} />
+        <Button label="Open Memorise" styles={styles} onPress={() => openManager(repoKey)} />
       </View>
       <NoticeBar styles={styles} />
       {tab === "proposed" && repoKey ? (
