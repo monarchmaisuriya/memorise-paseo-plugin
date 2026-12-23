@@ -2,7 +2,7 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
-## [Unreleased]
+## [0.22.0] - 2026-12-23
 
 - New setting, Settings > Plugins > Memorise > Advanced > Blocked folders. Agents in a listed folder, or any folder inside it, get no memories, no memory tools, and no automatic read approval. Their sessions are never read for suggestions, their projects are never scanned or cleaned up from there, and the workspace panel and `/remember` save, edit, move, restore an older version of, import, and approve nothing from them. Folder names match whatever their case. The tool servers also refuse agents already running there. The list starts with `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.claude`, `~/.codex`, and any folder named `secrets`. Every entry can be edited or removed; **Reset to built-in list** restores it. Symlinks are followed. The panel's **What agents see** tab names the blocking entry.
 - `Bearer` tokens (such as `Authorization: Bearer …` with 20 or more token characters, at least one a digit) are refused in memories like other secrets, and removed from transcripts sent for suggestions.
@@ -459,7 +459,8 @@ First release.
 - Install straight from Git: `paseo plugin add git:monarchmaisuriya/memorise`.
 - The Memorise icon.
 
-[Unreleased]: https://github.com/monarchmaisuriya/memorise/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/monarchmaisuriya/memorise/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/monarchmaisuriya/memorise/compare/v0.21.2...v0.22.0
 [0.15.1]: https://github.com/monarchmaisuriya/memorise/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/monarchmaisuriya/memorise/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/monarchmaisuriya/memorise/releases/tag/v0.14.3
