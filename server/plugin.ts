@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   allowedTypes,
@@ -64,7 +64,7 @@ import { UsageLog, usageOf } from "./usage";
 import { isVisibleToAgents, orderForAgents, rankWithReasons } from "./visibility";
 import { PathMatcher, recentFiles, workFiles } from "./work-files";
 import { markProjectRoot, markProjectRoots, openRepoCheckouts } from "./workspaces";
-import { isWorkerRequest } from "./workers";
+import { isPluginWorkerCwd, isWorkerRequest } from "./workers";
 import { Interop } from "./interop";
 import { MemoryFeedback } from "./feedback";
 import { AGENT_TAG_KEY, SaveNotices } from "./save-notices";
@@ -113,16 +113,7 @@ export async function mergeAliasKeys(store: MemoryStore, proposals: ProposalStor
   }
 }
 
-// Whether `cwd` is another plugin's helper folder, `<plugin-data>/<plugin>/workers`, where plugins such as
-// Contextualise run their summary helpers. Only `workers`: other plugin-data folders can hold M's own
-// chats (Morphise's Quick Chat). `<plugin-data>` is the folder that holds this plugin's data root.
-const inPluginWorkers = (root: string, cwd: string) => {
-  const pluginData = resolve(dirname(root));
-  const parts = relative(pluginData, resolve(cwd)).split(sep);
-  return basename(pluginData) === "plugin-data" && parts.length >= 2 && parts[0] !== ".." && !isAbsolute(parts[0]) && parts[1] === "workers";
-};
-
-export function contributeMemory(server: PluginServerContext, resolveRoot: () => Promise<string>) {
+export function contributeMemory(server: PluginServerContext) {
   const settings = server.registerSettings(memorySettings);
 
   async function currentSettings(): Promise<MemorySettings> {
@@ -146,7 +137,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   });
 
   const runtime: Promise<Runtime> = (async () => {
-    const root = await resolveRoot();
+    const root = server.dataDir;
     const store = new MemoryStore(root, async () => (await currentSettings()).memoryMaxChars);
     const tokens = new TokenAuthority(await loadTokenSecret(root));
     // Search is one feature; a SQLite failure must not take the whole plugin down with it.
@@ -288,10 +279,10 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
       const values = await currentSettings();
       if (!values.enabled) return { ...request, config: stripped };
       const { root, tokens, usage, capture, port, mcpProblem } = await runtime;
-      capture.remember(paseo);
+      capture.remember(server.paseo);
       // The plugin's own capture and tidy workers get no memory and no memory tools, and nor do other
       // plugins' helper workers: they answer from their prompt alone.
-      if (isWorkerRequest(root, config.cwd, request.env) || inPluginWorkers(root, config.cwd)) return { ...request, config: stripped };
+      if (isWorkerRequest(root, config.cwd, request.env) || isPluginWorkerCwd(root, config.cwd)) return { ...request, config: stripped };
       await projectRootsKnown(paseo);
       const prepared = await prepareMemory(config.cwd, values, provider);
       if (prepared.off) {
@@ -353,27 +344,24 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // Reads are approved for the agent; writes still go to the user. Claude names the tool
   // mcp__<server>__<tool>, and only the two read tools are approved; Codex only names the server.
   // Every request from the plugin's own workers is denied: they only read the text they were given.
-  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
+  server.addHook("agent.permission.before", async ({ agent, request }) => {
     const { capture } = await runtime;
-    capture.remember(paseo);
-    if (capture.isWorker(agent.id, agent.cwd)) {
-      await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "deny", message: "Memory workers may not use tools." } });
-      return;
-    }
+    capture.remember(server.paseo);
+    if (capture.isWorker(agent.id, agent.cwd)) return { type: "deny" as const, message: "Memory workers may not use tools." };
     const tool = mcpToolOf(request);
     const isRead = tool?.server === READ_SERVER && (tool.tool === null || READ_TOOLS.has(tool.tool));
     if (!isRead || !(await currentSettings()).autoApproveReads) return;
     if (!(await givesMemoryTools(agent.provider, agent.cwd))) return;
-    await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
+    return { type: "allow" as const };
   });
 
   // A new workspace's project is queued for a scan when automatic project scans are on and it is due.
-  // The hook returns at once: a scan takes longer than Paseo waits for a hook. Workspaces of the
-  // plugin's own workers are never scanned.
+  // The hook returns at once: a scan takes longer than Paseo waits for a hook. Workspaces of
+  // plugins' helper workers are never scanned.
   server.addHook("workspace.create.after", async ({ workspace }, { paseo }) => {
     const { capture, keys, root } = await runtime;
-    capture.remember(paseo);
-    if (capture.isWorker("", workspace.cwd)) return;
+    capture.remember(server.paseo);
+    if (isPluginWorkerCwd(root, workspace.cwd)) return;
     // The new workspace's project may be a new project root: folders below it share its memory.
     void markProjectRoot(paseo, root, keys, workspace.projectId)
       .then(() => keys.keyOf(workspace.cwd))
@@ -389,7 +377,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // A new agent's receipt: the memories it was given. Agents Memorise did not prepare get none.
   server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
     const { capture, receipts } = await runtime;
-    capture.remember(paseo);
+    capture.remember(server.paseo);
     const listed = listedByFolder.get(resolve(agent.cwd));
     if (!listed || Date.now() - listed.at > RECEIPT_MATCH_MS || capture.isWorker(agent.id, agent.cwd)) return;
     if (!(await currentSettings()).showInAgentChats) return;
@@ -405,7 +393,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
 
   server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
     const { capture, receipts } = await runtime;
-    await capture.onTurnEnded(agent, paseo);
+    await capture.onTurnEnded(agent, server.paseo);
     if (capture.isWorker(agent.id, agent.cwd) || !(await currentSettings()).showInAgentChats) return;
     // Paseo's event carries no timeline, so the receipt reads the entries after the position it
     // counted up to. A rebuilt timeline moves the position without counting, so no call counts twice.
@@ -668,7 +656,7 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
   // Starts a project scan and returns at once; its proposals appear in the inbox when it finishes.
   server.handle(scanProjectRpc, async ({ where, mode }, { paseo }) => {
     const { capture } = await runtime;
-    capture.remember(paseo);
+    capture.remember(server.paseo);
     const { repoKey, folder } = await checkoutFor(where, paseo);
     if (capture.isScanning(repoKey)) throw new Error("Suggestions from this project's files are already being made; they will appear here.");
     const { done } = await capture.startScan(repoKey, folder, mode);
@@ -678,12 +666,12 @@ export function contributeMemory(server: PluginServerContext, resolveRoot: () =>
 
   // Starts a tidy pass and returns at once; its proposals appear in the inbox when it finishes. With a
   // workspace folder, tidy also checks citations against that checkout.
-  server.handle(tidyMemoryRpc, async ({ where }, { paseo }) => {
+  server.handle(tidyMemoryRpc, async ({ where }) => {
     const [{ capture }, repoKey] = await Promise.all([runtime, repoKeyOf(where)]);
     if (!repoKey) throw new Error("Clean up works on one project's memories; choose a project.");
     const directory = "directory" in where ? where.directory : null;
     if (capture.isTidying(repoKey)) throw new Error("A clean-up of this project is already running; its suggestions will appear here.");
-    capture.remember(paseo);
+    capture.remember(server.paseo);
     const { done } = await capture.startTidy(repoKey, directory);
     void done.catch((error: unknown) => console.error(`[memorise] tidy of ${repoKey} failed: ${error instanceof Error ? error.message : String(error)}`));
     return { started: true as const };

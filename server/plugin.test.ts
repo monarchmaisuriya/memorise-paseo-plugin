@@ -11,6 +11,8 @@ import { ProposalStore } from "./proposals";
 import { folderKey } from "./repo-key";
 import { MemoryStore } from "./store";
 import { tempDir } from "./test-temp-dir";
+import { openRepoCheckouts } from "./workspaces";
+import { callScoped } from "./test-scoped-paseo";
 
 type Handler = (...args: never[]) => unknown;
 const originalSetInterval = globalThis.setInterval;
@@ -20,6 +22,8 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
   const hooks = new Map<string, Handler>();
   const rpc = new Map<string, Handler>();
   const respondToPermission = vi.fn(async (_input: { requestId: string }) => undefined);
+  // What the permission hook decided, in order; requests it leaves to the user are not listed.
+  const decided: { requestId: unknown; decision: unknown }[] = [];
   const server = {
     registerSettings: () => ({ read: readSettings ?? (async () => ({ status: "ready", revision: "1", values })), subscribe: () => () => undefined }),
     addHook: (name: string, handler: Handler) => hooks.set(name, handler),
@@ -51,11 +55,12 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
     },
     projects: { list: async () => ({ projects: workspaces.map(({ projectRootPath, projectKind, projectId = "p-1" }) => ({ projectId, projectRootPath, projectKind })) }) },
   };
+  Object.assign(server, { paseo });
   return {
     server,
     workspaces,
     workspaceListings,
-    respondToPermission,
+    decided,
     appended,
     agentCreated: (id: string, cwd: string) => (hooks.get("agent.create.after") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id, cwd, provider: "claude", workspaceId: "ws-1", parentAgentId: null, title: null } }, { paseo }),
     // Items join the agent's timeline; the event itself carries an empty timeline, as Paseo's does.
@@ -66,9 +71,21 @@ function fakeServer(values: MemorySettings, readSettings?: () => Promise<unknown
     },
     create: (config: Record<string, unknown>, env?: Record<string, string>) => (hooks.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: Record<string, any> }>)({ request: { config, ...(env ? { env } : {}) } }, { paseo }),
     open: (request: Record<string, unknown>) => (hooks.get("agent.open.before") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { agentId: "agent-1", provider: "claude", cwd: "/tmp", metadata: {}, ...request } }, { paseo }),
-    call: (name: string, input: unknown) => (rpc.get(name) as (input: unknown, context: unknown) => Promise<any>)(input, { paseo }),
+    call: async (name: string, input: unknown) => {
+      const scoped = callScoped(paseo);
+      try {
+        return await (rpc.get(name) as (input: unknown, context: unknown) => Promise<any>)(input, { paseo: scoped.api });
+      } finally {
+        scoped.end();
+      }
+    },
     workspaceCreated: (cwd: string) => (hooks.get("workspace.create.after") as (event: unknown, context: unknown) => Promise<void>)({ workspace: { id: "ws-1", projectId: "p-1", cwd, name: null, archivedAt: null } }, { paseo }),
-    permission: (request: Record<string, unknown>, cwd = "/tmp", provider = "claude") => (hooks.get("agent.permission.before") as (event: unknown, context: unknown) => Promise<void>)({ agent: { id: "agent-1", cwd, provider }, request }, { paseo }),
+    permission: async (request: Record<string, unknown>, cwd = "/tmp", provider = "claude") => {
+      const decision = await (hooks.get("agent.permission.before") as (event: unknown, context: unknown) => Promise<unknown>)({ agent: { id: "agent-1", cwd, provider }, request }, { paseo });
+      if (decision !== undefined) decided.push({ requestId: request.id, decision });
+      // Paseo 0.23 has not listed the request yet, so answering it from inside the hook is not possible.
+      expect(respondToPermission).not.toHaveBeenCalled();
+    },
   };
 }
 
@@ -97,7 +114,7 @@ describe("memorise server entry", () => {
   function start(values: MemorySettings = defaults) {
     const fake = fakeServer(values);
     const previous = cleanup;
-    const stop = contributeMemory(fake.server, async () => root);
+    const stop = contributeMemory(Object.assign(fake.server, { dataDir: root }));
     let stopped: Promise<void> | undefined;
     cleanup = () => stopped ??= (async () => { await previous(); await stop(); })();
     return fake;
@@ -235,7 +252,7 @@ describe("memorise server entry", () => {
     expect(logs.mock.calls.flat().join("\n")).toContain(`[memorise] no memory for a claude agent in ${inner}: it is inside blocked folder ${vault}`);
     logs.mockRestore();
     await fake.permission({ id: "r1", name: "mcp__paseo-memorise__memory_read" }, inner);
-    expect(fake.respondToPermission).not.toHaveBeenCalled();
+    expect(fake.decided).toEqual([]);
     expect(await fake.call("memory.preview", { directory: inner })).toMatchObject({ off: true, blockedBy: vault, listed: [] });
     await expect(fake.call("memory.save", { where: { directory: inner }, scope: "global", type: "howto", subject: "x", body: "y" })).rejects.toThrow(`inside a blocked folder (${vault})`);
     await expect(fake.call("memory.import", { where: { directory: inner }, scope: "global", text: "- [howto] x: y", dryRun: true })).rejects.toThrow(`inside a blocked folder (${vault})`);
@@ -295,7 +312,7 @@ describe("memorise server entry", () => {
     await fake.permission({ id: "r3", name: "mcp__paseo-memorise__memory_read" });
     await fake.permission({ id: "f1", name: "mcp__paseo-memorise__delete_everything" });
     await fake.permission({ id: "f2", name: "mcp__paseo-memorise__memory_read_all" });
-    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1", "r2", "r3"]);
+    expect(fake.decided).toEqual([{ requestId: "r1", decision: { type: "allow" } }, { requestId: "r2", decision: { type: "allow" } }, { requestId: "r3", decision: { type: "allow" } }]);
   });
 
   it("approves reads by the MCP server and tool Paseo names, whatever the provider calls the request", async () => {
@@ -304,24 +321,24 @@ describe("memorise server entry", () => {
     await fake.permission({ id: "w1", name: "mcp__paseo-memorise__memory_read", mcp: { server: "paseo-memorise-write", tool: "memory_write" } });
     await fake.permission({ id: "u1", name: "CodexMcpElicitation", metadata: { serverName: "paseo-memorise" }, mcp: { server: "paseo-memorise", tool: "delete_everything" } });
     await fake.permission({ id: "u2", name: "x", mcp: { server: "memorise", tool: "memory_read" } });
-    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
+    expect(fake.decided).toEqual([{ requestId: "r1", decision: { type: "allow" } }]);
   });
 
   it("approves no read where Memorise gives agents no tools: memory off, the project off, or another provider", async () => {
     const read = { id: "r1", name: "mcp__paseo-memorise__memory_read" };
     const off = start({ ...defaults, enabled: false });
     await off.permission(read);
-    expect(off.respondToPermission).not.toHaveBeenCalled();
+    expect(off.decided).toEqual([]);
     await cleanup();
     const fake = start();
     await fake.permission(read, "/tmp", "gemini");
     const cwd = await repoWithOrigin("git@github.com:acme/api.git");
     await fake.call("memory.repo-prefs.set", { repoKey: "github.com/acme/api", prefs: { enabled: false, includeGlobal: true, capture: "default", autoApprove: false } });
     await fake.permission(read, cwd);
-    expect(fake.respondToPermission).not.toHaveBeenCalled();
+    expect(fake.decided).toEqual([]);
     await fake.call("memory.repo-prefs.set", { repoKey: "github.com/acme/api", prefs: { enabled: true, includeGlobal: true, capture: "default", autoApprove: false } });
     await fake.permission(read, cwd);
-    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
+    expect(fake.decided).toEqual([{ requestId: "r1", decision: { type: "allow" } }]);
   });
 
   it("logs why a permission request's project is unknown, and still decides as for a project with memory on", async () => {
@@ -331,13 +348,13 @@ describe("memorise server entry", () => {
     await fake.permission({ id: "r1", name: "mcp__paseo-memorise__memory_read" }, gone);
     expect(errors.mock.calls.flat().join("\n")).toContain(`[memorise] project of ${gone} unknown for a permission request`);
     errors.mockRestore();
-    expect(fake.respondToPermission.mock.calls.map(([call]) => call.requestId)).toEqual(["r1"]);
+    expect(fake.decided).toEqual([{ requestId: "r1", decision: { type: "allow" } }]);
   });
 
   it("asks for every read when automatic read approval is off", async () => {
     const fake = start({ ...defaults, autoApproveReads: false });
     await fake.permission({ id: "r1", name: "mcp__paseo-memorise__memory_read" });
-    expect(fake.respondToPermission).not.toHaveBeenCalled();
+    expect(fake.decided).toEqual([]);
   });
 
   it("keeps a folder outside git as its own project, for agents and the app, and refuses a secret-shaped memory", async () => {
@@ -369,7 +386,7 @@ describe("memorise server entry", () => {
     const fake = fakeServer(defaults, async () => {
       throw new Error("settings store offline");
     });
-    cleanup = contributeMemory(fake.server, async () => root);
+    cleanup = contributeMemory(Object.assign(fake.server, { dataDir: root }));
     const cwd = await repoWithOrigin("git@github.com:acme/api.git");
     const { config } = await fake.create({ provider: "codex", cwd, systemPrompt: "Own.", mcpServers: other });
     expect(config.systemPrompt).toMatch(/Memory problem: memory could not be loaded \(Error: settings store offline\)/);
@@ -391,7 +408,7 @@ describe("memorise server entry", () => {
       const fake = fakeServer(defaults, async () => {
         throw new Error("settings store offline");
       });
-      const stop = contributeMemory(fake.server, async () => root);
+      const stop = contributeMemory(Object.assign(fake.server, { dataDir: root }));
       await stop();
       expect(created.size).toBe(0);
     } finally {
@@ -419,7 +436,7 @@ describe("memorise server entry", () => {
     const byFolder = (await fake.create({ provider: "claude", cwd: join(root, "workers", "run-1"), systemPrompt: "Tidy." })).config;
     expect(byFolder.systemPrompt).toBe("Tidy.");
     await fake.permission({ id: "p1", name: "Bash" }, join(root, "workers", "run-1"));
-    expect(fake.respondToPermission).toHaveBeenCalledWith({ requestId: "p1", response: { behavior: "deny", message: "Memory workers may not use tools." } });
+    expect(fake.decided).toEqual([{ requestId: "p1", decision: { type: "deny", message: "Memory workers may not use tools." } }]);
   });
 
   it("gives another plugin's helper workers no memory, but keeps it for M's chats elsewhere in plugin-data", async () => {
@@ -660,6 +677,23 @@ describe("memorise server entry", () => {
     expect((await fake.call("memory.list", { where: repo })).facts.find((fact: { subject: string }) => fact.subject === "suggested").type).toBe("eval-trap");
   });
 
+  it("scans no project from another plugin's helper folder, whether it opens or was already open", async () => {
+    root = join(tempDir("plugin-home-"), "plugin-data", "memorise");
+    const fake = start({ ...defaults, projectAutoScan: "weekly" });
+    const helper = join(root, "..", "morphise", "workers", "brief-1");
+    await mkdir(helper, { recursive: true });
+    await writeFile(join(helper, "README.md"), "Run make dev.\n");
+    fake.workspaces.push({ workspaceDirectory: helper, projectRootPath: helper, projectKind: "non_git" });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await fake.workspaceCreated(helper);
+    const { ProjectKeys } = await import("./project-keys");
+    const keys = new ProjectKeys(root, async () => false);
+    expect((await openRepoCheckouts((fake.server as any).paseo, root, keys)).size).toBe(0);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(errors.mock.calls.flat().join("\n")).not.toContain("brief-1");
+    errors.mockRestore();
+  });
+
   it("counts pending proposals per repo", async () => {
     const fake = start();
     const source = { from: "capture" as const, agentId: null, provider: "claude", model: null };
@@ -692,6 +726,8 @@ describe("memorise server entry", () => {
     for (const scanned of [where, { repoKey: "github.com/acme/web" }]) {
       await vi.waitFor(async () => expect((await fake.call("memory.proposals.list", { where: scanned })).lastRun).toMatchObject({ kind: "scan", state: "failed" }));
     }
+    // It fails on the worker, not because the scan outlived the call that started it.
+    expect(JSON.stringify((await fake.call("memory.proposals.list", { where })).lastRun)).not.toContain("Caller-scoped");
   });
 
   it("gives the very first agent in a subfolder of a Paseo project outside git that project's memories", async () => {
@@ -739,7 +775,7 @@ describe("memorise server entry", () => {
   it("stops updating an agent's receipt once the setting is turned off", async () => {
     let values: MemorySettings = { ...defaults, showInAgentChats: true };
     const fake = fakeServer(defaults, async () => ({ status: "ready", revision: "1", values }));
-    cleanup = contributeMemory(fake.server, async () => root) as () => unknown;
+    cleanup = contributeMemory(Object.assign(fake.server, { dataDir: root })) as () => unknown;
     const cwd = await repoWithOrigin("git@github.com:acme/api.git");
     await fake.create({ provider: "claude", cwd });
     await fake.agentCreated("agent-1", cwd);

@@ -17,7 +17,7 @@ import { readCaptureTimeline } from "./timeline";
 import { sliceTranscript } from "./transcript";
 import { usageOf, type UsageLog } from "./usage";
 import { isVisibleToAgents } from "./visibility";
-import { extractJson, isWorkerCwd, runWorker, workersDir } from "./workers";
+import { extractJson, isPluginWorkerCwd, isWorkerCwd, runWorker, workersDir } from "./workers";
 import { openRepoCheckouts } from "./workspaces";
 import { blockedFolderMessage, blockedFolderOf } from "./blocked-folders";
 
@@ -89,7 +89,8 @@ export class Capture {
     return this.workerIds.has(agentId) || isWorkerCwd(this.deps.root, cwd);
   }
 
-  // Paseo hands the plugin one API object for its whole life; timers reuse the latest one seen. The
+  // Runs and timers outlive the call that started them, so this takes the plugin's own API
+  // (`server.paseo`), never the one a call receives, which stops working when the call returns. The
   // first time, workers left behind by an earlier run of the plugin (a reload mid-run) are removed.
   remember(paseo: PaseoApi): void {
     if (this.closed) return;
@@ -186,7 +187,7 @@ export class Capture {
 
   async onTurnEnded(agent: PluginHookAgent, paseo: PaseoApi): Promise<void> {
     this.remember(paseo);
-    if (this.closed || this.isWorker(agent.id, agent.cwd) || !supportedProvider(agent.provider)) return;
+    if (this.closed || this.isWorker(agent.id, agent.cwd) || isPluginWorkerCwd(this.deps.root, agent.cwd) || !supportedProvider(agent.provider)) return;
     const values = await this.deps.settings();
     if (await blockedFolderOf(agent.cwd, values.blockedFolders)) return;
     const repoKey = await this.deps.keys.keyOf(agent.cwd).catch(() => null);
