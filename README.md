@@ -1,6 +1,6 @@
 <img src="assets/icon.png" alt="Memorise logo" width="96">
 
-Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.22.0; stored memories and access behavior are unchanged.
+Requires Paseo 0.23.0 or later on the daemon and app. Development contracts are pinned to SDK 0.23.2; stored memories and access behavior are unchanged.
 
 # memorise
 
@@ -23,7 +23,7 @@ The plugin's id in Paseo is `memorise`.
 
 ## Requirements
 
-- Paseo 0.21.1 or later on the daemon and app.
+- Paseo 0.23.0 or later on the daemon and app.
 - git and npm on the daemon host.
 - At least one of the Claude, Codex, or OpenCode providers set up in Paseo.
 
@@ -40,7 +40,7 @@ Paseo clones the repository and runs the manifest's `build` command, `npm ci --o
 To install a specific release instead of the latest commit, name its tag:
 
 ```bash
-paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.21.0
+paseo plugin add git:monarchmaisuriya/memorise-paseo-plugin --ref v0.23.0
 ```
 
 Move an existing install to another release with `paseo plugin update memorise --ref <tag>`. Releases and their changes are listed in [CHANGELOG.md](CHANGELOG.md).

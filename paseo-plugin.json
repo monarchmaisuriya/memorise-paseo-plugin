@@ -4,7 +4,7 @@
   "description": "Durable facts shared by Claude, Codex, and OpenCode agents across workspaces.",
   "icon": "assets/icon.png",
   "requirements": {
-    "paseo": ">=0.21.1"
+    "paseo": ">=0.23.0"
   },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
 }

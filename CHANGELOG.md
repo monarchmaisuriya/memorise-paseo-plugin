@@ -2,6 +2,14 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org): while the version is below 1.0.0, a minor release may change names or behavior.
 
+## [0.23.0] - 2026-12-30
+
+- Requires Paseo 0.23.0 or later. Older Paseo keeps working with Memorise 0.22.0.
+- Fixed for Paseo 0.23: **Suggest from project files** and **Suggest clean-ups** stopped as soon as they started, because Paseo now ends a call's access when the call returns. Automatic scans after such a call stopped too.
+- Fixed for Paseo 0.23: reads approved automatically, and tools denied to Memorise's own workers, are now decided before Paseo shows the request, so no answered request is left waiting.
+- Fixed: folders where other plugins run their helper agents (such as Morphise's) are no longer scanned as projects or read for suggestions.
+- Built against Paseo plugin SDK 0.23.2.
+
 ## [0.22.0] - 2026-12-23
 
 - New setting, Settings > Plugins > Memorise > Advanced > Blocked folders. Agents in a listed folder, or any folder inside it, get no memories, no memory tools, and no automatic read approval. Their sessions are never read for suggestions, their projects are never scanned or cleaned up from there, and the workspace panel and `/remember` save, edit, move, restore an older version of, import, and approve nothing from them. Folder names match whatever their case. The tool servers also refuse agents already running there. The list starts with `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.claude`, `~/.codex`, and any folder named `secrets`. Every entry can be edited or removed; **Reset to built-in list** restores it. Symlinks are followed. The panel's **What agents see** tab names the blocking entry.
@@ -459,7 +467,8 @@ First release.
 - Install straight from Git: `paseo plugin add git:monarchmaisuriya/memorise`.
 - The Memorise icon.
 
-[Unreleased]: https://github.com/monarchmaisuriya/memorise/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/monarchmaisuriya/memorise/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/monarchmaisuriya/memorise/compare/v0.21.2...v0.23.0
 [0.22.0]: https://github.com/monarchmaisuriya/memorise/compare/v0.21.2...v0.22.0
 [0.15.1]: https://github.com/monarchmaisuriya/memorise/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/monarchmaisuriya/memorise/compare/v0.14.3...v0.15.0

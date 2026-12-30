@@ -1,5 +1,5 @@
 import { mkdir, realpath } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PaseoApi } from "./paseo-types";
 import type { Provider } from "./providers";
 
@@ -60,6 +60,16 @@ export function isWorkerCwd(root: string, cwd: string): boolean {
   const dir = resolve(workersDir(root));
   const target = resolve(cwd);
   return target === dir || target.startsWith(`${dir}${sep}`);
+}
+
+// Whether `cwd` is any plugin's helper folder, `<plugin-data>/<plugin>/workers`, where plugins such as
+// Contextualise run their summary helpers. Only `workers`: other plugin-data folders can hold M's own
+// chats (Morphise's Quick Chat). `<plugin-data>` is the folder that holds this plugin's data root.
+export function isPluginWorkerCwd(root: string, cwd: string): boolean {
+  if (isWorkerCwd(root, cwd)) return true;
+  const pluginData = resolve(dirname(root));
+  const parts = relative(pluginData, resolve(cwd)).split(sep);
+  return basename(pluginData) === "plugin-data" && parts.length >= 2 && parts[0] !== ".." && !isAbsolute(parts[0]) && parts[1] === "workers";
 }
 
 export function isWorkerRequest(root: string, cwd: string, env: Record<string, string> | undefined): boolean {
